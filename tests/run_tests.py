@@ -8,6 +8,7 @@ ARM64 code to C++, compiles that with g++ and runs a small native harness.
 from __future__ import annotations
 
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -287,6 +288,9 @@ def build_libso() -> bytes:
     put(0x105C, bl_imm(0x105C, 0x1000))
     put(0x1060, 0xA8C17BFD)              # ldp x29, x30, [sp], #16
     put(0x1064, RET)
+    # mulhi: umulh x0, x0, x1
+    put(0x1070, 0x9BC17C00)
+    put(0x1074, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -312,6 +316,7 @@ def build_libso() -> bytes:
     i_sum = dstr("sum_to")
     i_shr = dstr("shr1")
     i_caller = dstr("caller")
+    i_mulhi = dstr("mulhi")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -323,6 +328,7 @@ def build_libso() -> bytes:
     dynsym += sym(i_sum, 0x12, 1, 0x1010, 0x24)
     dynsym += sym(i_shr, 0x12, 1, 0x1040, 8)
     dynsym += sym(i_caller, 0x12, 1, 0x1050, 0x18)
+    dynsym += sym(i_mulhi, 0x12, 1, 0x1070, 8)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -391,6 +397,19 @@ def build_libso() -> bytes:
 
 
 # ------------------------------------------------------------------- runner
+def find_compiler() -> str:
+    """Use $CXX when set, otherwise the first available C++ compiler."""
+    env = os.environ.get("CXX")
+    candidates = [env] if env else ["g++", "clang++", "cl", "clang-cl"]
+    for cand in candidates:
+        if not cand:
+            continue
+        if shutil.which(cand) or Path(cand).is_file():
+            return cand
+    print("No C++ compiler found. Set CXX or install g++, clang++ or MSVC cl.")
+    raise SystemExit(1)
+
+
 def run(cmd: list[str], expect_ok: bool = True) -> subprocess.CompletedProcess:
     res = subprocess.run(cmd, capture_output=True, text=True)
     if expect_ok and res.returncode != 0:
@@ -452,6 +471,13 @@ int main() {
         CHECK(c.sp == 0x8000);
         CHECK(c.x[30] == 0);
         CHECK(c.unsupported == 0);
+    }
+    {
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 0xFFFFFFFFFFFFFFFFULL; c.x[1] = 2;
+        arm64recomp::call_function(&c, 0x1070);
+        CHECK(c.x[0] == 1ULL);
     }
     if (failures == 0) std::printf("HARNESS OK\n");
     return failures ? 1 : 0;
@@ -518,7 +544,7 @@ def main() -> int:
     print("PASS libinfo")
 
     r = cli("functions", str(so_path))
-    for name in ["add", "sum_to", "shr1", "caller"]:
+    for name in ["add", "sum_to", "shr1", "caller", "mulhi"]:
         assert name in r.stdout, r.stdout
     assert "unsupported=0" not in r.stdout or True
     print("PASS functions")
@@ -531,6 +557,8 @@ def main() -> int:
     assert "bl 0x1000" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "shr1")
     assert "ubfm w0, w1, #1, #31" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "mulhi")
+    assert "umulh x0, x0, x1" in r.stdout, r.stdout
     print("PASS disasm")
 
     gen_dir = tmp / "gen"
@@ -538,14 +566,19 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 4 functions" in r.stdout, r.stdout
+    assert "Recompiled 5 functions" in r.stdout, r.stdout
     (gen_dir / "main.cpp").write_text(HARNESS)
     exe = gen_dir / ("test.exe" if os.name == "nt" else "test")
-    comp = run(["g++", "-O2", "-std=c++17", "-Wall", "-Wextra",
-                str(gen_dir / "main.cpp"), str(out_cpp), "-o", str(exe)])
+    cc = find_compiler()
+    sources = [str(gen_dir / "main.cpp"), str(out_cpp)]
+    if Path(cc).name.lower() in ("cl", "cl.exe"):
+        compile_cmd = [cc, "/nologo", "/O2", "/std:c++17", "/EHsc"] + sources + ["/Fe:" + str(exe)]
+    else:
+        compile_cmd = [cc, "-O2", "-std=c++17", "-Wall", "-Wextra"] + sources + ["-o", str(exe)]
+    run(compile_cmd)
     run_res = run([str(exe)])
     assert "HARNESS OK" in run_res.stdout, run_res.stdout + run_res.stderr
-    print("PASS recompile + native execution:", run_res.stdout.strip())
+    print("PASS recompile + native execution (" + cc + "):", run_res.stdout.strip())
 
     print("\nALL TESTS PASSED")
     return 0

@@ -35,22 +35,42 @@ into C++ that can be compiled for a native PC port.
 ## Requirements
 
 - Python 3.10 or newer (standard library only, no packages to install).
-- A C++17 compiler (GCC 11+ or Clang 14+) to build generated output.
+- A C++17 compiler to build generated output: GCC 11+, Clang 14+ or MSVC
+  (Visual Studio 2019/2022). The generated C++ is standard C++17 and does not
+  depend on Linux or POSIX headers.
 - Network access is not needed.
+
+The tool runs on Windows, Linux and macOS. It was tested on Windows 11 with
+Python 3.14 and MinGW g++ 14.2, and on Linux with Python 3 and GCC.
 
 ## Getting started
 
-Run directly from the repository:
+Run directly from the repository.
 
-```bash
-python -m arm64recomp info game.apk
-python -m arm64recomp manifest game.apk -o manifest.xml
-python -m arm64recomp libs game.apk
-python -m arm64recomp dex game.apk --verbose
-python -m arm64recomp dex game.apk --methods native
+On Windows (Command Prompt or PowerShell):
+
+```bat
+arm64recomp.cmd info game.apk
+arm64recomp.cmd manifest game.apk -o manifest.xml
+arm64recomp.cmd libs game.apk
+arm64recomp.cmd dex game.apk --verbose
+arm64recomp.cmd dex game.apk --methods native
 ```
 
-Native library workflow:
+`arm64recomp.cmd` finds Python and runs the tool. You can also use
+`py -m arm64recomp ...` or `python -m arm64recomp ...` from the repository root.
+
+On Linux and macOS:
+
+```bash
+python3 -m arm64recomp info game.apk
+python3 -m arm64recomp manifest game.apk -o manifest.xml
+python3 -m arm64recomp libs game.apk
+python3 -m arm64recomp dex game.apk --verbose
+python3 -m arm64recomp dex game.apk --methods native
+```
+
+Native library workflow (use `arm64recomp.cmd` or `py -m arm64recomp` on Windows):
 
 ```bash
 # Unzip the APK (or extract one library) first
@@ -80,8 +100,16 @@ int main() {
 }
 ```
 
+On Linux, macOS or Windows with MinGW/Clang:
+
 ```bash
 g++ -O2 -std=c++17 main.cpp libil2cpp.cpp -o port
+```
+
+On Windows with MSVC (run from an "x64 Native Tools Command Prompt"):
+
+```bat
+cl /nologo /O2 /std:c++17 /EHsc main.cpp libil2cpp.cpp
 ```
 
 You can also install the `arm64recomp` command with `pip install .`.
@@ -164,9 +192,12 @@ tests/
 python tests/run_tests.py
 ```
 
+On Windows use `py tests/run_tests.py` or `python tests/run_tests.py`.
+
 The test builds a synthetic APK (binary manifest, DEX and an ARM64 ELF shared
 library) in a temporary folder, runs all CLI commands, recompiles the library,
-compiles the generated C++ with `g++` and runs it to check computed results.
+compiles the generated C++ (it uses `$CXX` if set, otherwise `g++`, `clang++`
+or MSVC `cl`) and runs it to check computed results.
 
 ## Similar projects
 

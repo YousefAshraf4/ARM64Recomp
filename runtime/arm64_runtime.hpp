@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstddef>
 #include <memory>
 #include <unordered_map>
 
@@ -221,21 +222,22 @@ inline uint64_t smaddl_op(uint64_t a, uint64_t b, uint64_t c) {
 inline uint64_t smsubl_op(uint64_t a, uint64_t b, uint64_t c) {
     return c - (uint64_t)((int64_t)(int32_t)(uint32_t)a * (int64_t)(int32_t)(uint32_t)b);
 }
-inline uint64_t smulh_op(uint64_t a, uint64_t b) {
-#if defined(__SIZEOF_INT128__)
-    __int128 p = (__int128)(int64_t)a * (__int128)(int64_t)b;
-    return (uint64_t)(p >> 64);
-#else
-    (void)a; (void)b; return 0;
-#endif
-}
+// Portable 64x64 -> high 64 bits multiply (works with MSVC, GCC and Clang).
 inline uint64_t umulh_op(uint64_t a, uint64_t b) {
-#if defined(__SIZEOF_INT128__)
-    unsigned __int128 p = (unsigned __int128)a * (unsigned __int128)b;
-    return (uint64_t)(p >> 64);
-#else
-    (void)a; (void)b; return 0;
-#endif
+    uint64_t alo = (uint32_t)a, ahi = a >> 32;
+    uint64_t blo = (uint32_t)b, bhi = b >> 32;
+    uint64_t p0 = alo * blo;
+    uint64_t p1 = alo * bhi;
+    uint64_t p2 = ahi * blo;
+    uint64_t p3 = ahi * bhi;
+    uint64_t mid = (p0 >> 32) + (uint32_t)p1 + (uint32_t)p2;
+    return p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
+}
+inline uint64_t smulh_op(uint64_t a, uint64_t b) {
+    uint64_t hi = umulh_op(a, b);
+    if ((int64_t)a < 0) hi -= b;
+    if ((int64_t)b < 0) hi -= a;
+    return hi;
 }
 inline uint64_t udiv_op(uint64_t a, uint64_t b, int sf) {
     uint64_t m = mask_sf(sf);

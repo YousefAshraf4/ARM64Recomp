@@ -227,7 +227,9 @@ def cmd_recompile(args) -> int:
             print(f"Copied runtime header -> {dst}")
     else:
         print("Runtime header runtime/arm64_runtime.hpp not found; copy it next to the output file.")
-    print("Build with: g++ -O2 -std=c++17 <your_main.cpp> " + out_path.name)
+    print("Build with a C++17 compiler, for example:")
+    print("  Linux/MinGW: g++ -O2 -std=c++17 main.cpp " + out_path.name + " -o game")
+    print("  Windows MSVC: cl /nologo /O2 /std:c++17 /EHsc main.cpp " + out_path.name)
     return 0
 
 
