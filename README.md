@@ -26,18 +26,22 @@ into C++ that can be compiled for a native PC port.
 - **Function discovery (`functions`)**: recursive traversal from symbols,
   `init_array`, `fini_array`, `.eh_frame` unwind entries and call targets to
   recover functions without a symbol table.
-- **AArch64 disassembler (`disasm`)**: decodes a core subset of the ARM64
-  integer instruction set (moves, arithmetic, logical, bitfield, branches,
-  calls, loads/stores, conditionals, division, multiply/add).
+- **AArch64 disassembler (`disasm`)**: decodes the supported ARM64 integer and
+  scalar floating-point instructions (moves, arithmetic, logical, bitfield,
+  branches, calls, loads/stores, conditionals, division, multiply/add, FP).
+- **String extraction (`strings`)**: lists printable ASCII strings with virtual
+  addresses and supports `--grep`, `--min` and `--limit` filters.
 - **Static recompiler (`recompile`)**: emits C++ for discovered functions and
   the runtime header (`runtime/arm64_runtime.hpp`) that implements the AArch64
   register file, flags, memory model, helpers and a dispatch table. Generated
   code is portable C++17 (GCC/Clang, x86-64 or ARM64).
-- **PLT import stubs**: `recompile` maps PLT stubs to imported functions.
-  Calls go to `Context::call_import`, which has small built-in `libc` stubs
-  (`strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`, `memcmp`, `puts`,
-  `putchar`, `malloc`, `calloc`, `free`, `exit`, `abort`) and an optional
-  `import_hook` for your own code.
+- **PLT import stubs and relocations**: `recompile` maps PLT stubs to
+  imported functions. Calls go to `Context::call_import`, which has small
+  built-in `libc` stubs (`strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`,
+  `memcmp`, `puts`, `putchar`, `malloc`, `calloc`, `free`, `exit`, `abort`)
+  and an optional `import_hook` for your own code. `load_image` applies
+  `R_AARCH64_RELATIVE` data relocations and fills GOT slots for imports with
+  their PLT stub addresses. `libinfo` reports PLT stub and relocation counts.
 - **Honest reporting**: unsupported instructions are reported as warnings and
   log once at runtime instead of failing silently.
 
