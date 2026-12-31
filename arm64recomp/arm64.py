@@ -330,7 +330,11 @@ def parse_insn(word: int, addr: int) -> Insn:
             i.sf = 1; i.size = 8; return done("ldr_lit", "ldr")
         if opc == 2:
             i.sf = 1; i.size = 4; i.signed = True; return done("ldr_lit", "ldrsw")
-        return done("unsupported", "prfm", False)
+        return done("nop", "prfm")  # PRFM literal: no-op on PC
+
+    # ---- Prefetch hints (no-ops on PC) ------------------------------------
+    if (word & 0xFFC00000) in (0xF9800000, 0xF8800000):
+        return done("nop", "prfm")
 
     # ---- Floating point: fused multiply-add (3 source) --------------------
     if (word & 0xFF000000) == 0x1F000000:

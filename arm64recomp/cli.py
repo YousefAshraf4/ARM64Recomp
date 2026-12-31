@@ -201,6 +201,44 @@ def cmd_disasm(args) -> int:
     return 1
 
 
+def cmd_extract(args) -> int:
+    apk = Apk(args.apk)
+    out_dir = Path(args.out or "extracted")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    libs = apk.native_libs()
+    if args.abis:
+        chosen = [a for a in args.abis if a in libs]
+        for abi in args.abis:
+            if abi not in libs:
+                print(f"warning: no native libraries for ABI '{abi}'", file=sys.stderr)
+    elif "arm64-v8a" in libs:
+        chosen = ["arm64-v8a"]
+    else:
+        chosen = sorted(libs)
+    count = 0
+    for abi in chosen:
+        for name, _size in libs[abi]:
+            member = f"lib/{abi}/{name}"
+            target = out_dir / "lib" / abi / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(apk.read(member))
+            print(f"{member} -> {target}")
+            count += 1
+    if args.dex:
+        for name in apk.dex_names():
+            target = out_dir / name
+            target.write_bytes(apk.read(name))
+            print(f"{name} -> {target}")
+            count += 1
+    if args.manifest and apk.has("AndroidManifest.xml"):
+        target = out_dir / "AndroidManifest.xml"
+        target.write_bytes(apk.manifest_bytes())
+        print(f"AndroidManifest.xml -> {target} (binary AXML)")
+        count += 1
+    print(f"Extracted {count} file(s) to {out_dir}")
+    return 0
+
+
 def cmd_strings(args) -> int:
     data = Path(args.file).read_bytes()
     segs: list[tuple[int, int, int]] = []
@@ -319,6 +357,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="disassemble Dalvik bytecode of methods that match TEXT (all when empty)")
     sp.add_argument("-v", "--verbose", action="store_true", help="show every class")
     sp.set_defaults(handler=cmd_dex)
+
+    sp = sub.add_parser("extract", help="extract native libraries from an APK")
+    sp.add_argument("apk")
+    sp.add_argument("-o", "--out", default="extracted", help="output folder (default: extracted)")
+    sp.add_argument("--abi", dest="abis", action="append", metavar="ABI",
+                    help="ABI to extract (repeatable; default arm64-v8a when present)")
+    sp.add_argument("--dex", action="store_true", help="also extract classes*.dex files")
+    sp.add_argument("--manifest", action="store_true", help="also extract AndroidManifest.xml (binary AXML)")
+    sp.set_defaults(handler=cmd_extract)
 
     sp = sub.add_parser("strings", help="extract printable strings from a library or other file")
     sp.add_argument("file")

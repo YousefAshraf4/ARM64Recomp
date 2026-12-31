@@ -2,6 +2,7 @@
 // MIT license.
 #pragma once
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -43,6 +44,7 @@ struct Context {
     uint32_t logged = 0;
     uint32_t log_limit = 16;
     uint64_t heap_next = 0x40000000ULL; // bump allocator start for malloc stubs
+    uint32_t rng_state = 1;             // state for rand()/srand()
     bool builtin_imports = true;        // enable small libc stubs
     std::function<bool(Context&, const char*)> import_hook; // optional custom resolver
 
@@ -225,7 +227,255 @@ inline bool default_import(Context& c, const char* name) {
         c.exit_code = (int)(int32_t)c.x[0];
         return true;
     }
-    if (eq("__android_log_print")) { c.x[0] = 0; return true; }
+    auto alloc = [&](uint64_t size) -> uint64_t {
+        uint64_t p = c.heap_next;
+        c.heap_next = (p + size + 15) & ~15ULL;
+        return p;
+    };
+    auto cstr_ptr = [&](const std::string& s) -> uint64_t {
+        uint64_t p = alloc(s.size() + 1);
+        for (size_t i = 0; i < s.size(); ++i) c.write8(p + i, (uint8_t)s[i]);
+        c.write8(p + s.size(), 0);
+        return p;
+    };
+    if (eq("strnlen")) {
+        uint64_t a = c.x[0], lim = c.x[1], n = 0;
+        while (n < lim && c.read8(a + n)) ++n;
+        c.x[0] = n;
+        return true;
+    }
+    if (eq("strncmp")) {
+        uint64_t a = c.x[0], b = c.x[1], lim = c.x[2];
+        int res = 0;
+        for (uint64_t i = 0; i < lim; ++i) {
+            uint8_t x = c.read8(a + i), y = c.read8(b + i);
+            if (x != y) { res = (int)x - (int)y; break; }
+            if (!x) break;
+        }
+        c.x[0] = (uint64_t)(int64_t)res;
+        return true;
+    }
+    if (eq("strcat")) {
+        uint64_t dst = c.x[0], src = c.x[1];
+        uint64_t len = 0;
+        while (c.read8(dst + len)) ++len;
+        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
+            uint8_t ch = c.read8(src + i);
+            c.write8(dst + len + i, ch);
+            if (!ch) break;
+        }
+        c.x[0] = dst;
+        return true;
+    }
+    if (eq("strchr") || eq("strrchr")) {
+        uint64_t a = c.x[0];
+        int target = (int)(uint8_t)c.x[1];
+        uint64_t res = 0;
+        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
+            uint8_t ch = c.read8(a + i);
+            if (eq("strchr") && ch == (uint8_t)target) { res = a + i; break; }
+            if (eq("strrchr") && ch == (uint8_t)target) res = a + i;
+            if (!ch) break;
+        }
+        c.x[0] = res;
+        return true;
+    }
+    if (eq("strstr")) {
+        uint64_t a = c.x[0], b = c.x[1];
+        std::string hay = read_str(a, 1 << 22), needle = read_str(b, 1 << 22);
+        size_t pos = needle.empty() ? 0 : hay.find(needle);
+        c.x[0] = (pos == std::string::npos) ? 0 : a + pos;
+        return true;
+    }
+    if (eq("strcasecmp")) {
+        uint64_t a = c.x[0], b = c.x[1];
+        int res = 0;
+        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
+            int x = std::tolower((unsigned char)c.read8(a + i));
+            int y = std::tolower((unsigned char)c.read8(b + i));
+            if (x != y) { res = x - y; break; }
+            if (!x) break;
+        }
+        c.x[0] = (uint64_t)(int64_t)res;
+        return true;
+    }
+    if (eq("atoi") || eq("atol") || eq("strtol")) {
+        std::string s = read_str(c.x[0], 256);
+        long long v = 0;
+        bool neg = false;
+        size_t i = 0;
+        while (i < s.size() && std::isspace((unsigned char)s[i])) ++i;
+        if (i < s.size() && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; ++i; }
+        for (; i < s.size() && std::isdigit((unsigned char)s[i]); ++i) v = v * 10 + (s[i] - '0');
+        if (neg) v = -v;
+        if (eq("strtol")) {
+            if (c.x[1]) c.write(c.x[1], c.x[0] + i, 8);
+            c.x[0] = (uint64_t)v;
+        } else {
+            c.x[0] = eq("atoi") ? (uint64_t)(int64_t)(int32_t)v : (uint64_t)v;
+        }
+        return true;
+    }
+    if (eq("strdup") || eq("strndup")) {
+        uint64_t src = c.x[0];
+        uint64_t lim = eq("strdup") ? (1ULL << 24) : c.x[1];
+        std::string s;
+        for (uint64_t i = 0; i < lim; ++i) {
+            uint8_t ch = c.read8(src + i);
+            if (!ch) break;
+            s.push_back((char)ch);
+        }
+        c.x[0] = cstr_ptr(s);
+        return true;
+    }
+    if (eq("realloc")) {
+        uint64_t p = c.x[0], size = c.x[1];
+        if (!p || !size) { c.x[0] = p && !size ? p : alloc(size); return true; }
+        uint64_t np = alloc(size);
+        // Copy until a zero double-word run; exact old size is unknown.
+        for (uint64_t i = 0; i < size; i += 8) c.write(np + i, c.read(p + i, 8), 8);
+        c.x[0] = np;
+        return true;
+    }
+    if (eq("memchr")) {
+        uint64_t a = c.x[0], n = c.x[2];
+        int target = (int)(uint8_t)c.x[1];
+        uint64_t res = 0;
+        for (uint64_t i = 0; i < n; ++i) {
+            if (c.read8(a + i) == (uint8_t)target) { res = a + i; break; }
+        }
+        c.x[0] = res;
+        return true;
+    }
+    if (eq("bzero")) {
+        uint64_t dst = c.x[0], n = c.x[1];
+        for (uint64_t i = 0; i < n; ++i) c.write8(dst + i, 0);
+        c.x[0] = 0;
+        return true;
+    }
+    if (eq("bcmp")) {
+        uint64_t a = c.x[0], b = c.x[1], n = c.x[2];
+        int res = 0;
+        for (uint64_t i = 0; i < n; ++i) {
+            uint8_t x = c.read8(a + i), y = c.read8(b + i);
+            if (x != y) { res = (int)x - (int)y; break; }
+        }
+        c.x[0] = (uint64_t)(int64_t)res;
+        return true;
+    }
+    if (eq("__android_log_print")) {
+        std::string tag = read_str(c.x[1], 256);
+        std::string msg = read_str(c.x[2], 2048);
+        std::fprintf(stderr, "[%s] %s\n", tag.c_str(), msg.c_str());
+        c.x[0] = 0;
+        return true;
+    }
+    if (eq("__cxa_guard_acquire")) { c.x[0] = c.read8(c.x[0]) ? 0 : 1; return true; }
+    if (eq("__cxa_guard_release") || eq("__cxa_guard_abort")) {
+        c.write8(c.x[0], 1);
+        c.x[0] = 0;
+        return true;
+    }
+    if (eq("__cxa_atexit")) { c.x[0] = 0; return true; }
+    if (eq("__stack_chk_fail") || eq("__cxa_pure_virtual")) {
+        c.halted = true;
+        c.exit_code = 134;
+        return true;
+    }
+    if (eq("_Znwm") || eq("_Znam") || eq("_Znwj")) {
+        c.x[0] = alloc(c.x[0]);
+        return true;
+    }
+    if (eq("_ZdlPv") || eq("_ZdaPv") || eq("_ZdlPvm") || eq("_ZdaPvm")) { return true; }
+    if (eq("pthread_mutex_lock") || eq("pthread_mutex_unlock") || eq("pthread_mutex_trylock") ||
+        eq("pthread_mutex_init") || eq("pthread_mutex_destroy") || eq("pthread_mutexattr_init") ||
+        eq("pthread_mutexattr_destroy") || eq("pthread_mutexattr_settype") ||
+        eq("pthread_cond_init") || eq("pthread_cond_destroy") || eq("pthread_cond_wait") ||
+        eq("pthread_cond_signal") || eq("pthread_cond_broadcast") || eq("pthread_once") ||
+        eq("sched_yield") || eq("usleep") || eq("sleep") || eq("nanosleep") || eq("close")) {
+        c.x[0] = 0;
+        return true;
+    }
+    if (eq("clock_gettime") || eq("gettimeofday")) {
+        if (c.x[1]) c.write(c.x[1], 0, 16);
+        c.x[0] = 0;
+        return true;
+    }
+    if (eq("time")) {
+        uint64_t t = 1767225600ULL; // 2026-01-01 UTC
+        if (c.x[0]) c.write(c.x[0], t, 8);
+        c.x[0] = t;
+        return true;
+    }
+    if (eq("getenv")) { c.x[0] = 0; return true; }
+    if (eq("getpagesize") || eq("sysconf")) { c.x[0] = 4096; return true; }
+    if (eq("dlopen") || eq("dlsym") || eq("dlclose") || eq("dlerror")) { c.x[0] = 0; return true; }
+    if (eq("__errno")) { c.x[0] = 0x3FF00000ULL; return true; }
+    if (eq("srand")) { c.rng_state = (uint32_t)c.x[0] ? (uint32_t)c.x[0] : 1; return true; }
+    if (eq("rand")) {
+        c.rng_state = c.rng_state * 1103515245u + 12345u;
+        c.x[0] = (c.rng_state >> 16) & 0x7FFF;
+        return true;
+    }
+    if (eq("isspace") || eq("isdigit") || eq("isalpha") || eq("isalnum") ||
+        eq("toupper") || eq("tolower")) {
+        unsigned char ch = (unsigned char)c.x[0];
+        if (eq("isspace")) c.x[0] = std::isspace(ch) ? 1 : 0;
+        else if (eq("isdigit")) c.x[0] = std::isdigit(ch) ? 1 : 0;
+        else if (eq("isalpha")) c.x[0] = std::isalpha(ch) ? 1 : 0;
+        else if (eq("isalnum")) c.x[0] = std::isalnum(ch) ? 1 : 0;
+        else if (eq("toupper")) c.x[0] = (uint64_t)std::toupper(ch);
+        else c.x[0] = (uint64_t)std::tolower(ch);
+        return true;
+    }
+    if (eq("printf")) {
+        std::string fmt = read_str(c.x[0], 4096);
+        std::string out;
+        int argi = 1;
+        for (size_t i = 0; i < fmt.size(); ++i) {
+            if (fmt[i] != '%' || i + 1 >= fmt.size()) { out.push_back(fmt[i]); continue; }
+            size_t j = i + 1;
+            while (j < fmt.size() && (fmt[j] == '-' || fmt[j] == '+' || fmt[j] == ' ' ||
+                                      fmt[j] == '#' || fmt[j] == '0' ||
+                                      (fmt[j] >= '0' && fmt[j] <= '9'))) ++j;
+            bool is_long = false;
+            while (j < fmt.size() && (fmt[j] == 'l' || fmt[j] == 'h' || fmt[j] == 'z')) {
+                if (fmt[j] == 'l') is_long = true;
+                ++j;
+            }
+            if (j >= fmt.size()) { out.push_back('%'); break; }
+            char spec = fmt[j];
+            if (spec == '%') { out.push_back('%'); i = j; continue; }
+            uint64_t v = argi <= 7 ? c.x[argi++] : 0;
+            char buf[64];
+            if (spec == 'd' || spec == 'i') {
+                if (is_long) std::snprintf(buf, sizeof(buf), "%lld", (long long)v);
+                else std::snprintf(buf, sizeof(buf), "%d", (int)(int32_t)(uint32_t)v);
+                out += buf;
+            } else if (spec == 'u') {
+                if (is_long) std::snprintf(buf, sizeof(buf), "%llu", (unsigned long long)v);
+                else std::snprintf(buf, sizeof(buf), "%u", (unsigned)(uint32_t)v);
+                out += buf;
+            } else if (spec == 'x' || spec == 'X' || spec == 'p') {
+                if (spec == 'p') std::snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)v);
+                else if (is_long) std::snprintf(buf, sizeof(buf), spec == 'x' ? "%llx" : "%llX", (unsigned long long)v);
+                else std::snprintf(buf, sizeof(buf), spec == 'x' ? "%x" : "%X", (unsigned)(uint32_t)v);
+                out += buf;
+            } else if (spec == 'c') {
+                out.push_back((char)(int)v);
+            } else if (spec == 's') {
+                if (v) out += read_str(v, 1 << 20);
+                else out += "(null)";
+            } else {
+                out.push_back('%'); out.push_back(spec); --argi;
+            }
+            i = j;
+        }
+        std::fputs(out.c_str(), stdout);
+        std::fflush(stdout);
+        c.x[0] = (uint64_t)out.size();
+        return true;
+    }
     return false;
 }
 

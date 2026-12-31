@@ -147,6 +147,16 @@ unzip demo.apk -d demo_apk
 
 Now you have `demo_apk/lib/arm64-v8a/libdemo.so`.
 
+You can also let the tool extract the library for you:
+
+```bash
+python -m arm64recomp extract demo.apk -o demo_files
+```
+
+This writes `demo_files/lib/arm64-v8a/libdemo.so` and other `arm64-v8a`
+libraries. Add `--abi armeabi-v7a` to select another ABI, `--dex` to also
+extract DEX files, or `--manifest` to extract the binary manifest.
+
 ## 5. Inspect the native library
 
 ```bash

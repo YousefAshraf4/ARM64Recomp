@@ -29,6 +29,9 @@ into C++ that can be compiled for a native PC port.
 - **AArch64 disassembler (`disasm`)**: decodes the supported ARM64 integer and
   scalar floating-point instructions (moves, arithmetic, logical, bitfield,
   branches, calls, loads/stores, conditionals, division, multiply/add, FP).
+- **Extraction (`extract`)**: extracts native libraries (default `arm64-v8a`,
+  or `--abi ABI` multiple times) from an APK. Also extracts DEX files with
+  `--dex` and the manifest with `--manifest`.
 - **String extraction (`strings`)**: lists printable ASCII strings with virtual
   addresses and supports `--grep`, `--min` and `--limit` filters.
 - **Static recompiler (`recompile`)**: emits C++ for discovered functions and
@@ -36,12 +39,18 @@ into C++ that can be compiled for a native PC port.
   register file, flags, memory model, helpers and a dispatch table. Generated
   code is portable C++17 (GCC/Clang, x86-64 or ARM64).
 - **PLT import stubs and relocations**: `recompile` maps PLT stubs to
-  imported functions. Calls go to `Context::call_import`, which has small
-  built-in `libc` stubs (`strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`,
-  `memcmp`, `puts`, `putchar`, `malloc`, `calloc`, `free`, `exit`, `abort`)
-  and an optional `import_hook` for your own code. `load_image` applies
-  `R_AARCH64_RELATIVE` data relocations and fills GOT slots for imports with
-  their PLT stub addresses. `libinfo` reports PLT stub and relocation counts.
+  imported functions. Calls go to `Context::call_import`, which has many
+  built-in stubs: memory and string functions (`malloc`, `calloc`, `realloc`,
+  `free`, `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`,
+  `strnlen`, `strcmp`, `strncmp`, `strcasecmp`, `strcpy`, `strncpy`, `strcat`,
+  `strchr`, `strrchr`, `strstr`, `strdup`, `atoi`, `atol`, `strtol`), `puts`,
+  `putchar`, `printf` (integer, string and character formats), `exit`, `abort`,
+  Android logging, C++ runtime helpers (`__cxa_guard_*`, `__cxa_atexit`,
+  `operator new`/`delete` mangled names), no-op `pthread` and time functions,
+  `rand`/`srand`, ctype functions, `dlopen`/`dlsym` returning null, and
+  `import_hook` for your own code. `load_image` applies `R_AARCH64_RELATIVE`,
+  `R_AARCH64_ABS64`, `GLOB_DAT` and `JUMP_SLOT` relocations (imports point to
+  their PLT stubs). `libinfo` reports PLT stub and relocation counts.
 - **Honest reporting**: unsupported instructions are reported as warnings and
   log once at runtime instead of failing silently.
 
@@ -167,8 +176,8 @@ Floating point (single `S` and double `D`): `FMOV` (register, GPR and FP),
 `SCVTF`, `UCVTF`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`,
 `FCVTZS`/`ZU`, `FCVTAS`/`AU`, and scalar `LDR`/`STR` of `S`/`D` registers
 (unsigned offset, unscaled, pre-index and post-index).
-System: `NOP`, hints and memory barriers (as no-ops), `SVC` (logged),
-`MRS`/`MSR` for `TPIDR_EL0` (thread pointer).
+System: `NOP`, `PRFM` prefetch hints, hints and memory barriers (as no-ops),
+`SVC` (logged), `MRS`/`MSR` for `TPIDR_EL0` (thread pointer).
 Atomics: `LDXR`, `LDAXR`, `STXR`, `STLXR`, `LDAR`, `STLR` (single-threaded
 emulation; `STXR` always reports success).
 

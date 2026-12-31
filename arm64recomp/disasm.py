@@ -23,7 +23,7 @@ def disasm(ins: Insn) -> str:
             return f".inst 0x{ins.word:08x}"
         return "nop"
     if k == "nop":
-        return "nop"
+        return "prfm" if ins.name == "prfm" else "nop"
     rd = gpr(ins.rd, ins.sf, ins.sp_rd)
     rn = gpr(ins.rn, ins.sf, ins.sp_rn)
     rm = gpr(ins.rm, ins.sf)

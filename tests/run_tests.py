@@ -337,6 +337,9 @@ def build_libso() -> bytes:
     # fma_s at 0x1150: fmadd s0, s0, s1, s2 ; ret
     put(0x1150, 0x1F010800)
     put(0x1154, RET)
+    # prefetch at 0x1160: prfm pldl1keep, [x0] ; ret (prefetch is a no-op)
+    put(0x1160, 0xF9800000)
+    put(0x1164, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -371,6 +374,8 @@ def build_libso() -> bytes:
     i_fp_mem = dstr("fp_mem")
     i_fp_cmp = dstr("fp_cmp")
     i_fma = dstr("fma_s")
+    i_data = dstr("data_sym")
+    i_prfm = dstr("prefetch")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -391,13 +396,17 @@ def build_libso() -> bytes:
     dynsym += sym(i_fp_mem, 0x12, 1, 0x1120, 12)
     dynsym += sym(i_fp_cmp, 0x12, 1, 0x1130, 24)
     dynsym += sym(i_fma, 0x12, 1, 0x1150, 8)
+    dynsym += sym(i_data, 0x11, 1, 0x1200, 8)  # index 15: data symbol
+    dynsym += sym(i_prfm, 0x12, 1, 0x1160, 8)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
     # .rela.plt: puts GOT entry at 0x1200 (symbol 1, R_AARCH64_JUMP_SLOT)
     rela = struct.pack("<QQq", 0x1200, (1 << 32) | 1026, 0)
-    # .rela.dyn: one R_AARCH64_RELATIVE pointer at 0x1208 -> hidden function 0x1080
+    # .rela.dyn: R_AARCH64_RELATIVE pointer at 0x1208 -> hidden function 0x1080,
+    # and R_AARCH64_ABS64 at 0x1210 for data symbol 15 (0x1200 + 8).
     rela_dyn = struct.pack("<QQq", 0x1208, 1027, 0x1080)
+    rela_dyn += struct.pack("<QQq", 0x1210, (15 << 32) | 257, 0x8)
     # .eh_frame: one CIE and one FDE for the hidden function at 0x1080 (8 bytes)
     cie_body = _u32(0) + bytes([1]) + b"\x00" + bytes([1, 0, 30])
     fde_body = _u32(17) + struct.pack("<QQ", 0x1080, 8)
@@ -680,6 +689,36 @@ int main() {
         arm64recomp::load_image(&c);
         CHECK(c.read(0x1208, 8) == 0x1080ULL);
         CHECK(c.read(0x1200, 8) == 0x10A0ULL);
+        CHECK(c.read(0x1210, 8) == 0x1208ULL);
+    }
+    {
+        // prfm is a no-op
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 0x1000;
+        arm64recomp::call_function(&c, 0x1160);
+        CHECK(c.unsupported == 0);
+        CHECK(c.x[0] == 0x1000);
+    }
+    {
+        // built-in libc/C++ import stubs
+        a64::Context c;
+        const char* s = "abcd";
+        for (size_t i = 0; i <= 4; ++i) c.write8(0x63000 + i, (uint8_t)s[i]);
+        c.x[0] = 0x63000;
+        CHECK(a64::default_import(c, "strlen") && c.x[0] == 4);
+        c.x[0] = 0x100;
+        CHECK(a64::default_import(c, "_Znwm") && c.x[0] == 0x40000000ULL);
+        c.x[0] = 0x63100;
+        CHECK(a64::default_import(c, "__cxa_guard_acquire") && c.x[0] == 1);
+        c.x[0] = 0x63100;
+        CHECK(a64::default_import(c, "__cxa_guard_release") && c.read8(0x63100) == 1);
+        const char* fmt = "num=%d text=%s";
+        for (size_t i = 0; i <= std::strlen(fmt); ++i) c.write8(0x63200 + i, (uint8_t)fmt[i]);
+        const char* txt = "ok";
+        for (size_t i = 0; i <= 2; ++i) c.write8(0x63240 + i, (uint8_t)txt[i]);
+        c.x[0] = 0x63200; c.x[1] = 42; c.x[2] = 0x63240;
+        CHECK(a64::default_import(c, "printf") && c.x[0] == 14);
     }
     if (failures == 0) std::printf("HARNESS OK\n");
     return failures ? 1 : 0;
@@ -725,6 +764,13 @@ def main() -> int:
     r = cli("libs", str(apk_path))
     assert "[arm64-v8a]" in r.stdout and "libdemo.so" in r.stdout
     print("PASS libs")
+
+    ext_dir = tmp / "extracted"
+    r = cli("extract", str(apk_path), "-o", str(ext_dir), "--dex")
+    assert (ext_dir / "lib" / "arm64-v8a" / "libdemo.so").read_bytes() == build_libso()
+    assert (ext_dir / "classes.dex").is_file()
+    assert not (ext_dir / "lib" / "armeabi-v7a" / "libdemo.so").exists()
+    print("PASS extract")
 
     r = cli("dex", str(apk_path), "--verbose")
     assert "com.example.game.MainActivity" in r.stdout and "2 native" not in r.stdout
@@ -784,6 +830,8 @@ def main() -> int:
     assert "fcmp s0, s1" in r.stdout and "b.ne 0x1140" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "fma_s")
     assert "fmadd s0, s0, s1, s2" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "prefetch")
+    assert "prfm" in r.stdout and "ret" in r.stdout, r.stdout
     r = cli("strings", str(so_path), "--grep", "libdemo")
     assert "libdemo.so" in r.stdout and "0x" in r.stdout, r.stdout
     print("PASS disasm + strings")
@@ -793,12 +841,12 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 14 functions" in r.stdout, r.stdout
+    assert "Recompiled 15 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
     assert "fn_0000000000001000(c, 0x1000ULL);" in gen_text, "direct call for known targets"
-    assert "kRelativeRelocCount = 1;" in gen_text and "kGotImportCount = 1;" in gen_text, gen_text[:4000]
+    assert "kRelocCount = 3;" in gen_text, gen_text[:4000]
     (gen_dir / "main.cpp").write_text(HARNESS)
     exe = gen_dir / ("test.exe" if os.name == "nt" else "test")
     cc = find_compiler()
@@ -810,6 +858,7 @@ def main() -> int:
     run(compile_cmd)
     run_res = run([str(exe)])
     assert "hello from guest" in run_res.stdout, run_res.stdout + run_res.stderr
+    assert "num=42 text=ok" in run_res.stdout, run_res.stdout + run_res.stderr
     assert "HARNESS OK" in run_res.stdout, run_res.stdout + run_res.stderr
     print("PASS recompile + native execution (" + cc + "):", run_res.stdout.strip())
 

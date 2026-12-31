@@ -552,37 +552,44 @@ def generate(analysis: Analysis, embed_image: bool = True, image_limit: int = 8 
     else:
         lines.append("static const ImportEntry kImports[] = { { 0, nullptr } };")
     lines.append("")
-    rel = [r for r in elf.relocs if r[1] == 1027]  # R_AARCH64_RELATIVE
+    # Resolve data relocations at build time: R_AARCH64_RELATIVE, ABS64,
+    # GLOB_DAT and JUMP_SLOT (imports point at their PLT stub).
+    plt_stub = {name: addr for addr, name in elf.plt_imports.items()}
+    handled: list[tuple[int, int]] = []
+    seen_offsets: set[int] = set()
+    for off, rtype, sym_idx, addend in elf.relocs:
+        if rtype == 1027:  # R_AARCH64_RELATIVE
+            handled.append((off, addend & 0xFFFFFFFFFFFFFFFF))
+            seen_offsets.add(off)
+        elif rtype in (257, 1025, 1026):  # ABS64, GLOB_DAT, JUMP_SLOT
+            sym = elf.dynsyms[sym_idx] if sym_idx < len(elf.dynsyms) else None
+            name = sym.name if sym else ""
+            if name and name in plt_stub:
+                handled.append((off, plt_stub[name]))
+                seen_offsets.add(off)
+            elif sym is not None and sym.value:
+                handled.append((off, (sym.value + addend) & 0xFFFFFFFFFFFFFFFF))
+                seen_offsets.add(off)
+    for got_addr, name in sorted(elf.got_imports.items()):
+        if got_addr not in seen_offsets and name in plt_stub:
+            handled.append((got_addr, plt_stub[name]))
+            seen_offsets.add(got_addr)
     lines.append("struct RelocEntry { uint64_t addr; uint64_t value; };")
-    lines.append("static const size_t kRelativeRelocCount = " + str(len(rel)) + ";")
-    if rel:
-        lines.append("static const RelocEntry kRelativeRelocs[] = {")
-        for off, _t, _sym, addend in rel:
-            lines.append(f"    {{ {hx(off)}, {hx(addend & 0xFFFFFFFFFFFFFFFF)} }},")
+    lines.append("static const size_t kRelocCount = " + str(len(handled)) + ";")
+    if handled:
+        lines.append("static const RelocEntry kRelocs[] = {")
+        for off, value in handled:
+            lines.append(f"    {{ {hx(off)}, {hx(value)} }},")
         lines.append("};")
     else:
-        lines.append("static const RelocEntry kRelativeRelocs[] = { { 0, 0 } };")
-    name_to_stub = {name: addr for addr, name in elf.plt_imports.items()}
-    got = [(g, name_to_stub[n]) for g, n in sorted(elf.got_imports.items()) if n in name_to_stub]
-    lines.append("struct GotImportEntry { uint64_t got; uint64_t stub; };")
-    lines.append("static const size_t kGotImportCount = " + str(len(got)) + ";")
-    if got:
-        lines.append("static const GotImportEntry kGotImports[] = {")
-        for got_addr, stub_addr in got:
-            lines.append(f"    {{ {hx(got_addr)}, {hx(stub_addr)} }},")
-        lines.append("};")
-    else:
-        lines.append("static const GotImportEntry kGotImports[] = { { 0, 0 } };")
+        lines.append("static const RelocEntry kRelocs[] = { { 0, 0 } };")
     lines.append("")
     lines.append("void load_image(a64::Context* c) {")
     lines.append("    for (const auto& seg : kImage) {")
     lines.append("        if (seg.data && seg.size) c->map_range(seg.addr, seg.data, seg.size);")
     lines.append("    }")
-    lines.append("    for (size_t i = 0; i < kRelativeRelocCount; ++i) {")
-    lines.append("        c->write(kRelativeRelocs[i].addr, kRelativeRelocs[i].value, 8);")
-    lines.append("    }")
-    lines.append("    for (size_t i = 0; i < kGotImportCount; ++i) {")
-    lines.append("        c->write(kGotImports[i].got, kGotImports[i].stub, 8);")
+    lines.append("    for (size_t i = 0; i < kRelocCount; ++i) {")
+    lines.append("        c->write(kRelocs[i].addr, kRelocs[i].value, 8);")
     lines.append("    }")
     lines.append("}")
     lines.append("")
