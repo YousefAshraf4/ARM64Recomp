@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arm64recomp"
+version = "0.1.0"
+description = "Reverse engineering and native recompilation toolkit for Android APKs (ARM64)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Yousef Ashraf" }]
+keywords = ["android", "apk", "arm64", "aarch64", "recompiler", "reverse-engineering"]
+
+[project.scripts]
+arm64recomp = "arm64recomp.cli:main"
+
+[tool.setuptools]
+packages = ["arm64recomp"]

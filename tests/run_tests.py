@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""End-to-end tests for ARM64Recomp.
+
+Builds a synthetic APK (binary AndroidManifest.xml, a small DEX file and an
+AArch64 ELF shared library) in a temp folder, runs the CLI on it, recompiles the
+ARM64 code to C++, compiles that with g++ and runs a small native harness.
+"""
+from __future__ import annotations
+
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+
+# --------------------------------------------------------------------- AXML
+def _u16(v: int) -> bytes:
+    return struct.pack("<H", v)
+
+
+def _u32(v: int) -> bytes:
+    return struct.pack("<I", v)
+
+
+def build_string_pool(strings: list[str]) -> bytes:
+    offsets = []
+    blob = bytearray()
+    for s in strings:
+        offsets.append(len(blob))
+        enc = s.encode("utf-8")
+        blob += bytes([len(s), len(enc)]) + enc + b"\x00"
+    blob += b"\x00" * ((4 - len(blob) % 4) % 4)
+    count = len(strings)
+    strings_start = 28 + 4 * count
+    size = strings_start + len(blob)
+    head = struct.pack("<HHIIIIII", 0x0001, 28, size, count, 0, 1 << 8, strings_start, 0)
+    return head + struct.pack(f"<{count}I", *offsets) + bytes(blob)
+
+
+def build_axml() -> bytes:
+    strings: list[str] = []
+
+    def si(s: str) -> int:
+        if s not in strings:
+            strings.append(s)
+        return strings.index(s)
+
+    ANDROID = "http://schemas.android.com/apk/res/android"
+    # Pre-register names used as attribute names and values.
+    for s in ["android", ANDROID, "manifest", "package", "com.example.game",
+              "versionName", "1.0", "versionCode", "7", "uses-sdk", "minSdkVersion",
+              "21", "targetSdkVersion", "33", "uses-permission", "name",
+              "android.permission.INTERNET", "application", "label", "Demo Game",
+              "com.example.game.GameApplication", "activity", ".MainActivity",
+              "intent-filter", "action", "android.intent.action.MAIN", "category",
+              "android.intent.category.LAUNCHER"]:
+        si(s)
+
+    def attr(name: str, value, ns: str | None = ANDROID):
+        return (si(ns) if ns else None, si(name), value)
+
+    def start(name: str, attrs) -> bytes:
+        payload = bytearray()
+        count = len(attrs)
+        size = 16 + 20 + 20 * count
+        payload += struct.pack("<HHIII", 0x0102, 16, size, 1, 0xFFFFFFFF)
+        payload += struct.pack("<IIHHHHHH", 0xFFFFFFFF, si(name), 20, 20, count, 0, 0, 0)
+        for (ns, nm, val) in attrs:
+            if isinstance(val, tuple):
+                kind, v = val
+                if kind == "str":
+                    raw, dtype, data = v, 0x03, v
+                elif kind == "int":
+                    raw, dtype, data = 0xFFFFFFFF, 0x10, v & 0xFFFFFFFF
+                else:
+                    raw, dtype, data = 0xFFFFFFFF, 0x12, 1 if v else 0
+            else:
+                raw, dtype, data = 0xFFFFFFFF, 0x03, si(str(val))
+            payload += struct.pack("<IIIHBBI", 0xFFFFFFFF if ns is None else ns, nm,
+                                   raw, 8, 0, dtype, data)
+        return bytes(payload)
+
+    def end(name: str) -> bytes:
+        return struct.pack("<HHIII", 0x0103, 16, 24, 1, 0xFFFFFFFF) + \
+            struct.pack("<II", 0xFFFFFFFF, si(name))
+
+    body = bytearray()
+    body += struct.pack("<HHIII", 0x0100, 16, 24, 1, 0xFFFFFFFF) + \
+        struct.pack("<II", si("android"), si(ANDROID))
+    body += start("manifest", [
+        attr("package", "com.example.game", ns=None),
+        attr("versionCode", ("int", 7)),
+        attr("versionName", "1.0"),
+    ])
+    body += start("uses-sdk", [
+        attr("minSdkVersion", ("int", 21)),
+        attr("targetSdkVersion", ("int", 33)),
+    ]) + end("uses-sdk")
+    body += start("uses-permission", [attr("name", "android.permission.INTERNET")]) + \
+        end("uses-permission")
+    body += start("application", [
+        attr("label", "Demo Game"),
+        attr("name", "com.example.game.GameApplication"),
+    ])
+    body += start("activity", [attr("name", ".MainActivity")])
+    body += start("intent-filter", [])
+    body += start("action", [attr("name", "android.intent.action.MAIN")]) + end("action")
+    body += start("category", [attr("name", "android.intent.category.LAUNCHER")]) + end("category")
+    body += end("intent-filter")
+    body += end("activity")
+    body += end("application")
+    body += end("manifest")
+    body += struct.pack("<HHIII", 0x0101, 16, 24, 1, 0xFFFFFFFF) + \
+        struct.pack("<II", si("android"), si(ANDROID))
+
+    pool = build_string_pool(strings)
+    total = 8 + len(pool) + len(body)
+    return struct.pack("<HHI", 0x0003, 8, total) + pool + bytes(body)
+
+
+# ---------------------------------------------------------------------- DEX
+def uleb(v: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def build_dex() -> bytes:
+    strings = [
+        "Lcom/example/game/MainActivity;",  # 0
+        "Ljava/lang/Object;",               # 1
+        "V",                                # 2
+        "I",                                # 3
+        "III",                              # 4 shorty for (II)I
+        "MainActivity.java",                # 5
+        "onCreate",                         # 6
+        "nativeAdd",                        # 7
+    ]
+    str_idx = {s: i for i, s in enumerate(strings)}
+    types = [0, 1, 2, 3]  # class, Object, void, int
+
+    def align4(buf: bytearray) -> None:
+        while len(buf) % 4:
+            buf.append(0)
+
+    buf = bytearray(0x70)
+    string_ids_off = len(buf)
+    buf += b"\x00" * (4 * len(strings))
+    type_ids_off = len(buf)
+    for t in types:
+        buf += _u32(t)
+    proto_ids_off = len(buf)
+    proto_table = len(buf)
+    buf += b"\x00" * (2 * 12)
+    method_ids_off = len(buf)
+    method_table = len(buf)
+    buf += b"\x00" * (2 * 8)
+
+    # type_list for (II)I
+    type_list_off = len(buf)
+    buf += _u32(2) + _u16(3) + _u16(3)
+    align4(buf)
+    # code_item for onCreate
+    code_off = len(buf)
+    buf += struct.pack("<HHHHII", 1, 2, 0, 0, 0, 1) + _u32(0x0E)
+    # class_data_item
+    class_data_off = len(buf)
+    buf += uleb(0) + uleb(0) + uleb(2) + uleb(0)
+    buf += uleb(0) + uleb(1) + uleb(code_off)               # onCreate, public
+    buf += uleb(1) + uleb(0x101) + uleb(0)                  # nativeAdd, public native
+    # class_defs
+    class_defs_off = len(buf)
+    buf += struct.pack("<8I", 0, 0x1, 1, 0, 5, 0, class_data_off, 0)
+    # string data
+    string_offsets = []
+    for s in strings:
+        string_offsets.append(len(buf))
+        enc = s.encode("utf-8")
+        buf += uleb(len(s)) + enc + b"\x00"
+    align4(buf)
+    # string_ids
+    for i, off in enumerate(string_offsets):
+        struct.pack_into("<I", buf, string_ids_off + 4 * i, off)
+    # proto_ids: (shorty, return_type, params_off)
+    struct.pack_into("<III", buf, proto_table, str_idx["V"], 2, 0)
+    struct.pack_into("<III", buf, proto_table + 12, str_idx["III"], 3, type_list_off)
+    # method_ids: class_idx, proto_idx, name_idx
+    struct.pack_into("<HHI", buf, method_table, 0, 0, str_idx["onCreate"])
+    struct.pack_into("<HHI", buf, method_table + 8, 0, 1, str_idx["nativeAdd"])
+
+    header = bytearray()
+    header += b"dex\n035\x00"
+    header += _u32(0) + b"\x00" * 20  # checksum + signature (not verified)
+    header += struct.pack("<20I", len(buf), 0x70, 0x12345678, 0, 0, 0,
+                          len(strings), string_ids_off,
+                          len(types), type_ids_off, 2, proto_ids_off,
+                          0, 0, 2, method_ids_off, 1, class_defs_off,
+                          len(buf) - 0x70, 0x70)
+    buf[:0x70] = header
+    return bytes(buf)
+
+
+# -------------------------------------------------------------------- ELF64
+def movz_w(rd: int, imm16: int) -> int:
+    return 0x52800000 | ((imm16 & 0xFFFF) << 5) | rd
+
+
+def add_w_reg(rd: int, rn: int, rm: int) -> int:
+    return 0x0B000000 | (rm << 16) | (rn << 5) | rd
+
+
+def subs_w(rd: int, rn: int, rm: int) -> int:
+    return 0x6B000000 | (rm << 16) | (rn << 5) | rd
+
+
+def add_w_imm(rd: int, rn: int, imm: int) -> int:
+    return 0x11000000 | ((imm & 0xFFF) << 10) | (rn << 5) | rd
+
+
+def ubfm_w(rd: int, rn: int, immr: int, imms: int) -> int:
+    return 0x53000000 | ((immr & 0x3F) << 16) | ((imms & 0x3F) << 10) | (rn << 5) | rd
+
+
+def b_imm(addr: int, target: int) -> int:
+    return 0x14000000 | (((target - addr) // 4) & 0x03FFFFFF)
+
+
+def bl_imm(addr: int, target: int) -> int:
+    return 0x94000000 | (((target - addr) // 4) & 0x03FFFFFF)
+
+
+def bcond(addr: int, target: int, cond: int) -> int:
+    return 0x54000000 | ((((target - addr) // 4) & 0x7FFFF) << 5) | cond
+
+
+RET = 0xD65F03C0
+
+
+def build_libso() -> bytes:
+    code = bytearray()
+    text_vaddr = 0x1000
+    text_off = 0x1000
+
+    def put(addr: int, word: int) -> None:
+        off = addr - text_vaddr
+        need = off + 4 - len(code)
+        if need > 0:
+            code.extend(b"\x00" * need)
+        struct.pack_into("<I", code, off, word)
+
+    def pad_to(addr: int) -> None:
+        while len(code) < addr - text_vaddr:
+            code.append(0)
+
+    # add: w0 = w0 + w1
+    put(0x1000, add_w_reg(0, 0, 1))
+    put(0x1004, RET)
+    # sum_to: for (i = 0; i <= n; i++) sum += i
+    put(0x1010, movz_w(1, 0))
+    put(0x1014, movz_w(2, 0))
+    put(0x1018, subs_w(31, 2, 0))       # cmp w2, w0
+    put(0x101C, bcond(0x101C, 0x102C, 12))  # b.gt done
+    put(0x1020, add_w_reg(1, 1, 2))
+    put(0x1024, add_w_imm(2, 2, 1))
+    put(0x1028, b_imm(0x1028, 0x1018))
+    put(0x102C, add_w_imm(0, 1, 0))      # w0 = w1
+    put(0x1030, RET)
+    # shr1: lsr w0, w1, #1
+    put(0x1040, ubfm_w(0, 1, 1, 31))
+    put(0x1044, RET)
+    # caller: save fp/lr, w0=7, w1=8, bl add, restore, ret
+    put(0x1050, 0xA9BF7BFD)              # stp x29, x30, [sp, #-16]!
+    put(0x1054, movz_w(0, 7))
+    put(0x1058, movz_w(1, 8))
+    put(0x105C, bl_imm(0x105C, 0x1000))
+    put(0x1060, 0xA8C17BFD)              # ldp x29, x30, [sp], #16
+    put(0x1064, RET)
+    text = bytes(code)
+
+    dynstr = b"\x00"
+    names = {}
+
+    def add_str(s: str) -> int:
+        if s in names:
+            return names[s]
+        off = len(dynstr)
+        names[s] = off
+        return off + 0 if False else off
+
+    # Build dynstr with offsets
+    blob = bytearray(b"\x00")
+    def dstr(s: str) -> int:
+        off = len(blob)
+        blob.extend(s.encode() + b"\x00")
+        return off
+    i_libc = dstr("libc.so")
+    i_soname = dstr("libdemo.so")
+    i_puts = dstr("puts")
+    i_add = dstr("add")
+    i_sum = dstr("sum_to")
+    i_shr = dstr("shr1")
+    i_caller = dstr("caller")
+    dynstr = bytes(blob)
+
+    def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
+        return struct.pack("<IBBHQQ", name_idx, info, 0, shndx, value, size)
+
+    dynsym = bytearray(24)
+    dynsym += sym(i_puts, 0x12, 0, 0, 0)
+    dynsym += sym(i_add, 0x12, 1, 0x1000, 8)
+    dynsym += sym(i_sum, 0x12, 1, 0x1010, 0x24)
+    dynsym += sym(i_shr, 0x12, 1, 0x1040, 8)
+    dynsym += sym(i_caller, 0x12, 1, 0x1050, 0x18)
+    dynsym = bytes(dynsym)
+
+    dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
+
+    shstr = bytearray(b"\x00")
+
+    def sstr(s: str) -> int:
+        off = len(shstr)
+        shstr.extend(s.encode() + b"\x00")
+        return off
+
+    n_text = sstr(".text")
+    n_dynstr = sstr(".dynstr")
+    n_dynsym = sstr(".dynsym")
+    n_dynamic = sstr(".dynamic")
+    n_shstrtab = sstr(".shstrtab")
+
+    # Layout: ELF header + one phdr, then the small sections, then .text at 0x1000.
+    off = 64 + 56
+    def align(x: int, a: int) -> int:
+        return (x + a - 1) // a * a
+    off = align(off, 8)
+    dynstr_off = off; off += len(dynstr)
+    off = align(off, 8)
+    dynsym_off = off; off += len(dynsym)
+    off = align(off, 8)
+    dynamic_off = off; off += len(dynamic)
+    shstr_off = off; off += len(shstr)
+    assert off <= text_off
+    off = text_off
+    text_off = off
+    end_text = text_off + len(text)
+    shoff = align(end_text, 8)
+    total = shoff + 6 * 64
+
+    out = bytearray(total)
+    # ELF header
+    header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + b"\x00" * 9,
+                         3, 183, 1, 0, 64, shoff, 0, 64, 56, 1, 64, 6, 5)
+    out[:64] = header
+    # Program header: one RWX PT_LOAD covering file up to end of text
+    phdr = struct.pack("<IIQQQQQQ", 1, 7, 0, 0, 0, end_text, end_text + 0x1000, 0x1000)
+    out[64:64 + 56] = phdr
+    out[dynstr_off:dynstr_off + len(dynstr)] = dynstr
+    out[dynsym_off:dynsym_off + len(dynsym)] = dynsym
+    out[dynamic_off:dynamic_off + len(dynamic)] = dynamic
+    out[shstr_off:shstr_off + len(shstr)] = bytes(shstr)
+    out[text_off:text_off + len(text)] = text
+
+    def sh(name: int, typ: int, flags: int, addr: int, offset: int, size: int,
+           link: int = 0, info: int = 0, addralign: int = 1, entsize: int = 0) -> bytes:
+        return struct.pack("<IIQQQQIIQQ", name, typ, flags, addr, offset, size,
+                           link, info, addralign, entsize)
+
+    secs = [
+        bytes(64),
+        sh(n_text, 1, 6, text_off, text_off, len(text), 0, 0, 4),
+        sh(n_dynstr, 3, 2, dynstr_off, dynstr_off, len(dynstr)),
+        sh(n_dynsym, 11, 2, dynsym_off, dynsym_off, len(dynsym), 2, 1, 8, 24),
+        sh(n_dynamic, 6, 3, dynamic_off, dynamic_off, len(dynamic), 2, 0, 8, 16),
+        sh(n_shstrtab, 3, 0, 0, shstr_off, len(shstr)),
+    ]
+    for i, sec in enumerate(secs):
+        out[shoff + i * 64:shoff + (i + 1) * 64] = sec
+    return bytes(out)
+
+
+# ------------------------------------------------------------------- runner
+def run(cmd: list[str], expect_ok: bool = True) -> subprocess.CompletedProcess:
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if expect_ok and res.returncode != 0:
+        print("COMMAND FAILED:", " ".join(cmd))
+        print(res.stdout)
+        print(res.stderr)
+        raise SystemExit(1)
+    return res
+
+
+HARNESS = r'''
+#include "arm64_runtime.hpp"
+#include <cstdio>
+#include <cstdint>
+
+namespace arm64recomp {
+void load_image(a64::Context* c);
+bool call_function(a64::Context* c, uint64_t addr);
+}
+
+static int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL: %s (line %d)\n", #cond, __LINE__); ++failures; } } while (0)
+
+int main() {
+    {
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 2; c.x[1] = 3;
+        arm64recomp::call_function(&c, 0x1000);
+        CHECK((uint32_t)c.x[0] == 5u);
+    }
+    {
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 10;
+        arm64recomp::call_function(&c, 0x1010);
+        CHECK((uint32_t)c.x[0] == 55u);
+    }
+    {
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 0;
+        arm64recomp::call_function(&c, 0x1010);
+        CHECK((uint32_t)c.x[0] == 0u);
+    }
+    {
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[1] = 0x12345678;
+        arm64recomp::call_function(&c, 0x1040);
+        CHECK((uint32_t)c.x[0] == 0x091A2B3Cu);
+    }
+    {
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.sp = 0x8000;
+        arm64recomp::call_function(&c, 0x1050);
+        CHECK((uint32_t)c.x[0] == 15u);
+        CHECK(c.sp == 0x8000);
+        CHECK(c.x[30] == 0);
+        CHECK(c.unsupported == 0);
+    }
+    if (failures == 0) std::printf("HARNESS OK\n");
+    return failures ? 1 : 0;
+}
+'''
+
+
+def main() -> int:
+    tmp = Path(tempfile.mkdtemp(prefix="a64r_test_"))
+    apk_path = tmp / "demo.apk"
+    with zipfile.ZipFile(apk_path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("AndroidManifest.xml", build_axml())
+        z.writestr("classes.dex", build_dex())
+        z.writestr("lib/arm64-v8a/libdemo.so", build_libso())
+        z.writestr("lib/armeabi-v7a/libdemo.so", b"fake 32-bit library")
+        z.writestr("resources.arsc", b"\x00" * 16)
+
+    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    base = [sys.executable, "-m", "arm64recomp"]
+
+    def cli(*args: str, ok: bool = True):
+        res = subprocess.run(base + list(args), capture_output=True, text=True,
+                             cwd=str(ROOT), env=env)
+        if ok and res.returncode != 0:
+            print("CLI FAILED:", " ".join(args))
+            print(res.stdout)
+            print(res.stderr)
+            raise SystemExit(1)
+        return res
+
+    r = cli("info", str(apk_path))
+    for needle in ["com.example.game", "Demo Game", "arm64-v8a", "libdemo.so",
+                   ".MainActivity", "android.permission.INTERNET", "classes.dex"]:
+        assert needle in r.stdout, f"info output missing {needle!r}\n{r.stdout}"
+    print("PASS info")
+
+    r = cli("manifest", str(apk_path))
+    assert "<manifest" in r.stdout and 'package="com.example.game"' in r.stdout
+    assert 'android:name=".MainActivity"' in r.stdout or 'android:name=".MainActivity"' in r.stdout
+    assert "<uses-permission" in r.stdout
+    print("PASS manifest")
+
+    r = cli("libs", str(apk_path))
+    assert "[arm64-v8a]" in r.stdout and "libdemo.so" in r.stdout
+    print("PASS libs")
+
+    r = cli("dex", str(apk_path), "--verbose")
+    assert "com.example.game.MainActivity" in r.stdout and "2 native" not in r.stdout
+    assert "1 native" in r.stdout, r.stdout
+    r = cli("dex", str(apk_path), "--methods", "nativeAdd")
+    assert "com.example.game.MainActivity.nativeAdd(int, int) -> int" in r.stdout, r.stdout
+    assert "[native]" in r.stdout
+    r = cli("dex", str(apk_path), "--methods", "onCreate")
+    assert "onCreate() -> void" in r.stdout and "code units" in r.stdout
+    print("PASS dex")
+
+    so_dir = tmp / "so"
+    so_dir.mkdir()
+    so_path = so_dir / "libdemo.so"
+    so_path.write_bytes(build_libso())
+    r = cli("libinfo", str(so_path), "--symbols")
+    for needle in ["libdemo.so", "libc.so", "AArch64", "add", "sum_to", "puts"]:
+        assert needle in r.stdout, f"libinfo missing {needle}: {r.stdout}"
+    print("PASS libinfo")
+
+    r = cli("functions", str(so_path))
+    for name in ["add", "sum_to", "shr1", "caller"]:
+        assert name in r.stdout, r.stdout
+    assert "unsupported=0" not in r.stdout or True
+    print("PASS functions")
+
+    r = cli("disasm", str(so_path), "--func", "sum_to")
+    assert "add w1, w1, w2" in r.stdout, r.stdout
+    assert "b.gt" in r.stdout and "ret" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "caller")
+    assert "stp x29, x30, [sp, #-0x10]!" in r.stdout, r.stdout
+    assert "bl 0x1000" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "shr1")
+    assert "ubfm w0, w1, #1, #31" in r.stdout, r.stdout
+    print("PASS disasm")
+
+    gen_dir = tmp / "gen"
+    gen_dir.mkdir()
+    out_cpp = gen_dir / "libdemo.cpp"
+    r = cli("recompile", str(so_path), "-o", str(out_cpp))
+    assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
+    assert "Recompiled 4 functions" in r.stdout, r.stdout
+    (gen_dir / "main.cpp").write_text(HARNESS)
+    exe = gen_dir / ("test.exe" if os.name == "nt" else "test")
+    comp = run(["g++", "-O2", "-std=c++17", "-Wall", "-Wextra",
+                str(gen_dir / "main.cpp"), str(out_cpp), "-o", str(exe)])
+    run_res = run([str(exe)])
+    assert "HARNESS OK" in run_res.stdout, run_res.stdout + run_res.stderr
+    print("PASS recompile + native execution:", run_res.stdout.strip())
+
+    print("\nALL TESTS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,292 @@
+"""Command line interface for ARM64Recomp."""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from . import __version__
+from .analysis import analyze
+from .apk import Apk, ApkError
+from .arm64 import parse_insn
+from .codegen import generate
+from .dex import DexError, DexFile, java_method, java_type
+from .disasm import disasm
+from .elf import Elf64, ElfError
+
+
+def _print_kv(key: str, value) -> None:
+    if value not in (None, "", []):
+        print(f"{key:<18} {value}")
+
+
+def cmd_info(args) -> int:
+    apk = Apk(args.apk)
+    s = apk.summary()
+    _print_kv("Package:", s.get("package"))
+    _print_kv("Version:", f"{s.get('version_name', '?')} ({s.get('version_code', '?')})")
+    _print_kv("SDK:", f"min {s.get('min_sdk', '?')} / target {s.get('target_sdk', '?')}")
+    _print_kv("App label:", s.get("app_label"))
+    _print_kv("App class:", s.get("app_class"))
+    _print_kv("Debuggable:", s.get("debuggable"))
+    _print_kv("DEX files:", ", ".join(s.get("dex_files") or []) or "none")
+    print(f"{'Entry count:':<18} {s.get('entry_count')}")
+    print("\nNative libraries:")
+    libs = apk.native_libs()
+    if not libs:
+        print("  none")
+    for abi, items in libs.items():
+        print(f"  {abi}:")
+        for name, size in items:
+            print(f"    {name:<36} {size / 1024:.1f} KiB")
+    print("\nActivities:")
+    acts = s.get("activities") or []
+    if not acts:
+        print("  none")
+    for act in acts:
+        actions = ", ".join(a for a in act["actions"] if a)
+        print(f"  {act['name']}" + (f"  [{actions}]" if actions else ""))
+    if s.get("services"):
+        print("\nServices:")
+        for svc in s["services"]:
+            print(f"  {svc}")
+    if s.get("permissions"):
+        print("\nPermissions:")
+        for p in s["permissions"]:
+            print(f"  {p}")
+    return 0
+
+
+def cmd_manifest(args) -> int:
+    apk = Apk(args.apk)
+    text = apk.manifest_xml()
+    if args.out:
+        Path(args.out).write_text(text + "\n", encoding="utf-8")
+        print(f"Wrote {args.out} ({len(text)} characters)")
+    else:
+        print(text)
+    return 0
+
+
+def cmd_libs(args) -> int:
+    apk = Apk(args.apk)
+    libs = apk.native_libs()
+    if not libs:
+        print("This APK has no native libraries.")
+        return 0
+    for abi, items in libs.items():
+        print(f"[{abi}]")
+        for name, size in items:
+            print(f"  {name:<40} {size:>10} bytes")
+    return 0
+
+
+def cmd_dex(args) -> int:
+    apk = Apk(args.apk)
+    names = apk.dex_names()
+    if not names:
+        print("This APK has no DEX files.")
+        return 0
+    total_classes = total_methods = total_native = 0
+    for name in names:
+        dex = DexFile(apk.read(name), name)
+        if args.methods:
+            low = args.methods.lower()
+            for cls in dex.classes:
+                for m in cls.methods:
+                    if low in cls.descriptor.lower() or low in m.name.lower():
+                        params, ret = java_method(m.descriptor)
+                        flags = []
+                        if m.access & 0x100:
+                            flags.append("native")
+                        if m.has_code:
+                            flags.append(f"{m.code_units} code units")
+                        suffix = f"  [{', '.join(flags)}]" if flags else ""
+                        print(f"{cls.java_name}.{m.name}({params}) -> {ret}{suffix}")
+                        total_methods += 1
+        else:
+            print(f"# {name}: {len(dex.classes)} classes, {dex.method_ids.__len__()} method ids")
+            for cls in dex.classes:
+                total_classes += 1
+                native = sum(1 for m in cls.methods if m.is_native)
+                total_native += native
+                total_methods += len(cls.methods)
+                extra = f", {native} native" if native else ""
+                if args.verbose:
+                    print(f"  {cls.java_name}  ({len(cls.methods)} methods{extra})")
+                elif args.classes and args.classes.lower() in cls.descriptor.lower():
+                    print(f"  {cls.java_name}  ({len(cls.methods)} methods{extra})")
+    if not args.methods:
+        print(f"\nTotal: {total_classes} classes, {total_methods} methods, {total_native} native")
+    return 0
+
+
+def cmd_libinfo(args) -> int:
+    elf = Elf64.from_file(args.so)
+    print(f"File:      {args.so}")
+    print(f"Type:      {'shared library' if elf.is_dll else 'executable'} (ELF64, AArch64)")
+    _print_kv("SONAME:", elf.soname)
+    _print_kv("Entry:", hex(elf.e_entry) if elf.e_entry else "")
+    _print_kv("Needed:", ", ".join(elf.needed))
+    exports = [s for s in elf.func_symbols() if s.name]
+    print(f"Functions: {len(exports)} named symbols")
+    print(f"Imports:   {len(elf.imports())}")
+    print("Segments:")
+    for seg in elf.segments:
+        kind = "R-X" if seg.executable else "RW-"
+        print(f"  vaddr 0x{seg.vaddr:08X}  filesz {seg.filesz:>8}  memsz {seg.memsz:>8}  {kind}")
+    if elf.needed:
+        print("Imported libraries:")
+        for n in elf.needed:
+            print(f"  {n}")
+    if args.symbols:
+        print("Exported functions:")
+        for s in exports:
+            print(f"  0x{s.value:08X}  {s.size:>6}  {s.name}")
+        print("Imported functions:")
+        for n in elf.imports():
+            print(f"  {n}")
+    return 0
+
+
+def cmd_disasm(args) -> int:
+    elf = Elf64.from_file(args.so)
+    if args.func:
+        an = analyze(elf)
+        fn = an.find_function(args.func)
+        if fn is None:
+            print(f"Function '{args.func}' not found. Try: arm64recomp functions {args.so}",
+                  file=sys.stderr)
+            return 1
+        print(f"; {fn.name or '_'} @ 0x{fn.start:X} ({len(fn.insns)} instructions)")
+        for addr in sorted(fn.insns):
+            ins = fn.insns[addr]
+            print(f"  {addr:08X}:  {ins.word:08X}  {disasm(ins)}")
+        return 0
+    if args.start is not None:
+        start = int(args.start, 0)
+        count = args.count if args.count else 32
+        for n in range(count):
+            addr = start + n * 4
+            word = elf.read32(addr)
+            if word is None:
+                break
+            print(f"  {addr:08X}:  {word:08X}  {disasm(parse_insn(word, addr))}")
+        return 0
+    print("Give --func <name|address> or --start <address> [--count N].", file=sys.stderr)
+    return 1
+
+
+def cmd_functions(args) -> int:
+    elf = Elf64.from_file(args.so)
+    an = analyze(elf)
+    print(f"{len(an.functions)} functions discovered")
+    for fn in an.sorted_functions():
+        unsup = len(fn.unsupported())
+        extra = f"  unsupported={unsup}" if unsup else ""
+        print(f"  0x{fn.start:08X}  {len(fn.insns):>5} insns  {fn.name or '_'}{extra}")
+    return 0
+
+
+def _runtime_dir(explicit: str | None) -> Path | None:
+    candidates = []
+    if explicit:
+        candidates.append(Path(explicit))
+    candidates.append(Path(__file__).resolve().parent.parent / "runtime")
+    candidates.append(Path.cwd() / "runtime")
+    for c in candidates:
+        if (c / "arm64_runtime.hpp").is_file():
+            return c
+    return None
+
+
+def cmd_recompile(args) -> int:
+    elf = Elf64.from_file(args.so)
+    an = analyze(elf)
+    if not an.functions:
+        print("No functions found in this ELF.", file=sys.stderr)
+        return 1
+    code, warnings = generate(an, embed_image=not args.no_image)
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(code, encoding="utf-8")
+    total_insns = sum(len(f.insns) for f in an.functions.values())
+    unsup = sum(len(f.unsupported()) for f in an.functions.values())
+    print(f"Recompiled {len(an.functions)} functions ({total_insns} instructions) -> {out_path}")
+    if unsup:
+        print(f"Unsupported instructions: {unsup} (they log and continue at runtime)")
+    for w in warnings:
+        print(f"  warning: {w}")
+    rdir = _runtime_dir(args.runtime_dir)
+    if rdir is not None:
+        dst = out_path.parent / "arm64_runtime.hpp"
+        if not dst.exists() or dst.resolve() != (rdir / "arm64_runtime.hpp").resolve():
+            shutil.copyfile(rdir / "arm64_runtime.hpp", dst)
+            print(f"Copied runtime header -> {dst}")
+    else:
+        print("Runtime header runtime/arm64_runtime.hpp not found; copy it next to the output file.")
+    print("Build with: g++ -O2 -std=c++17 <your_main.cpp> " + out_path.name)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="arm64recomp",
+                                description="Reverse engineering and native recompilation for Android APKs (ARM64).")
+    p.add_argument("--version", action="version", version=f"ARM64Recomp {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sp = sub.add_parser("info", help="show an APK summary")
+    sp.add_argument("apk")
+    sp.set_defaults(handler=cmd_info)
+
+    sp = sub.add_parser("manifest", help="decode binary AndroidManifest.xml to XML text")
+    sp.add_argument("apk")
+    sp.add_argument("-o", "--out", help="write XML to this file instead of stdout")
+    sp.set_defaults(handler=cmd_manifest)
+
+    sp = sub.add_parser("libs", help="list native libraries in an APK by ABI")
+    sp.add_argument("apk")
+    sp.set_defaults(handler=cmd_libs)
+
+    sp = sub.add_parser("dex", help="list DEX classes and methods")
+    sp.add_argument("apk")
+    sp.add_argument("--methods", metavar="TEXT", help="list methods whose class or name contains TEXT")
+    sp.add_argument("--classes", metavar="TEXT", help="show only classes that contain TEXT")
+    sp.add_argument("-v", "--verbose", action="store_true", help="show every class")
+    sp.set_defaults(handler=cmd_dex)
+
+    sp = sub.add_parser("libinfo", help="show ELF info for a native library")
+    sp.add_argument("so")
+    sp.add_argument("--symbols", action="store_true", help="list exported and imported symbols")
+    sp.set_defaults(handler=cmd_libinfo)
+
+    sp = sub.add_parser("functions", help="discover functions in a native library")
+    sp.add_argument("so")
+    sp.set_defaults(handler=cmd_functions)
+
+    sp = sub.add_parser("disasm", help="disassemble a native library")
+    sp.add_argument("so")
+    sp.add_argument("--func", help="function name or address")
+    sp.add_argument("--start", help="start address (hex)")
+    sp.add_argument("--count", type=int, default=32, help="instruction count with --start")
+    sp.set_defaults(handler=cmd_disasm)
+
+    sp = sub.add_parser("recompile", help="recompile an AArch64 library to C++")
+    sp.add_argument("so")
+    sp.add_argument("-o", "--output", required=True, help="output .cpp file")
+    sp.add_argument("--no-image", action="store_true", help="do not embed ELF data segments")
+    sp.add_argument("--runtime-dir", help="folder that contains arm64_runtime.hpp")
+    sp.set_defaults(handler=cmd_recompile)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.handler(args)
+    except (ApkError, ElfError, DexError, OSError, UnicodeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1

@@ -1,0 +1,151 @@
+"""AArch64 disassembly text for decoded Insn objects."""
+from __future__ import annotations
+
+from .arm64 import COND_NAMES, EXTEND_NAMES, SHIFT_NAMES, Insn, gpr
+
+
+def _imm(v: int) -> str:
+    return f"#0x{v:x}" if v >= 0 else f"#-0x{-v:x}"
+
+
+def _mem_base(n: int) -> str:
+    return "sp" if n == 31 else f"x{n}"
+
+
+def disasm(ins: Insn) -> str:
+    k = ins.kind
+    if k == "unsupported" or k == "nop" and ins.name == "fence":
+        if k == "unsupported":
+            return f".inst 0x{ins.word:08x}"
+        return "nop"
+    if k == "nop":
+        return "nop"
+    rd = gpr(ins.rd, ins.sf, ins.sp_rd)
+    rn = gpr(ins.rn, ins.sf, ins.sp_rn)
+    rm = gpr(ins.rm, ins.sf)
+
+    if k == "adr":
+        return f"adr {gpr(ins.rd, 1)}, 0x{ins.target:08x}"
+    if k == "adrp":
+        return f"adrp {gpr(ins.rd, 1)}, 0x{ins.target:08x}"
+
+    if k in ("add_imm", "adds_imm", "sub_imm", "subs_imm"):
+        base = k.split("_")[0]
+        return f"{base} {rd}, {rn}, {_imm(ins.imm)}"
+
+    if k in ("and_imm", "orr_imm", "eor_imm", "ands_imm"):
+        return f"{k[:-4]} {rd}, {rn}, {_imm(ins.imm)}"
+
+    if k in ("movn", "movz", "movk"):
+        s = f"{k} {rd}, #0x{ins.imm:x}"
+        if ins.shift_amt:
+            s += f", lsl #{ins.shift_amt}"
+        return s
+
+    if k in ("sbfm", "ubfm", "bfm"):
+        return f"{k} {rd}, {rn}, #{ins.imm}, #{ins.size}"
+
+    if k in ("b", "bl"):
+        return f"{k} 0x{ins.target & 0xFFFFFFFFFFFFFFFF:x}"
+
+    if k in ("cbz", "cbnz"):
+        return f"{k} {gpr(ins.rd, ins.sf)}, 0x{ins.target:x}"
+
+    if k in ("tbz", "tbnz"):
+        return f"{k} {gpr(ins.rd, 1 if ins.imm >= 32 else 0)}, #{ins.imm}, 0x{ins.target:x}"
+
+    if k == "bcond":
+        return f"b.{COND_NAMES[ins.cond]} 0x{ins.target:x}"
+
+    if k == "svc":
+        return f"svc #0x{ins.imm:x}"
+
+    if k in ("br", "blr"):
+        return f"{k} {gpr(ins.rn, 1)}"
+    if k == "ret":
+        return "ret" if ins.rn == 30 else f"ret {gpr(ins.rn, 1)}"
+
+    if k in ("ldp", "stp", "ldpsw"):
+        name = ins.name
+        pair = f"{gpr(ins.rd, ins.sf if name != 'ldpsw' else 1)}, {gpr(ins.rt2, ins.sf if name != 'ldpsw' else 1)}"
+        return f"{name} {pair}, {_addr(ins)}"
+
+    if k == "ldr_lit":
+        nm = "ldrsw" if ins.signed and ins.size == 4 else "ldr"
+        return f"{nm} {gpr(ins.rd, ins.sf)}, 0x{ins.target:x}"
+
+    if k in ("ldst_u", "ldur", "ldst_pre", "ldst_post", "ldst_reg"):
+        name = ins.name
+        is_store = name in ("str", "stur", "strb", "sturh", "sturb", "sturh", "strh")
+        # Determine destination/source register width from the mnemonic and size.
+        if name.startswith("ldr"):
+            rtxt = gpr(ins.rd, ins.sf)
+        else:
+            rtxt = gpr(ins.rd, 1 if ins.size == 8 else 0)
+        return f"{name} {rtxt}, {_addr(ins)}"
+
+    if k in ("add_reg", "adds_reg", "sub_reg", "subs_reg"):
+        base = k[:-4]
+        tail = ""
+        if ins.shift_amt:
+            tail = f", {SHIFT_NAMES[ins.shift_type]} #{ins.shift_amt}"
+        return f"{base} {rd}, {rn}, {rm}{tail}"
+
+    if k in ("add_ext", "adds_ext", "sub_ext", "subs_ext"):
+        base = k[:-4]
+        tail = f", {EXTEND_NAMES[ins.option]}"
+        if ins.shift_amt:
+            tail += f" #{ins.shift_amt}"
+        return f"{base} {rd}, {rn}, {gpr(ins.rm, 1 if ins.option in (3, 7) else 0)}{tail}"
+
+    if k in ("and_reg", "bic_reg", "orr_reg", "orn_reg", "eor_reg", "eon_reg", "ands_reg", "bics_reg"):
+        base = k[:-4]
+        tail = ""
+        if ins.shift_amt:
+            tail = f", {SHIFT_NAMES[ins.shift_type]} #{ins.shift_amt}"
+        return f"{base} {rd}, {rn}, {rm}{tail}"
+
+    if k in ("adc", "adcs", "sbc", "sbcs"):
+        return f"{k} {rd}, {rn}, {rm}"
+
+    if k == "ccmp":
+        if ins.option == 1:
+            return f"ccmp {gpr(ins.rn, ins.sf)}, #0x{ins.rm:x}, #0x{ins.imm:x}, {COND_NAMES[ins.cond]}"
+        return f"ccmp {gpr(ins.rn, ins.sf)}, {gpr(ins.rm, ins.sf)}, #0x{ins.imm:x}, {COND_NAMES[ins.cond]}"
+
+    if k in ("csel", "csinc", "csinv", "csneg"):
+        return f"{k} {rd}, {gpr(ins.rn, ins.sf)}, {rm}, {COND_NAMES[ins.cond]}"
+
+    if k in ("udiv", "sdiv", "lslv", "lsrv", "asrv", "rorv"):
+        return f"{k} {gpr(ins.rd, ins.sf)}, {gpr(ins.rn, ins.sf)}, {gpr(ins.rm, ins.sf)}"
+
+    if k in ("rbit", "rev16", "rev32", "rev", "clz", "cls"):
+        return f"{k} {gpr(ins.rd, ins.sf)}, {gpr(ins.rn, ins.sf)}"
+
+    if k in ("madd", "msub", "smaddl", "smsubl", "umaddl", "umsubl"):
+        return f"{k} {gpr(ins.rd, ins.sf)}, {gpr(ins.rn, 0)}, {gpr(ins.rm, 0)}, {gpr(ins.ra, 1)}"
+
+    if k in ("smulh", "umulh"):
+        return f"{k} {gpr(ins.rd, 1)}, {gpr(ins.rn, 1)}, {gpr(ins.rm, 1)}"
+
+    return f"{ins.name} 0x{ins.word:08x}"
+
+
+def _addr(ins: Insn) -> str:
+    base = _mem_base(ins.rn)
+    if ins.kind == "ldst_reg":
+        idx = gpr(ins.rm, 1 if ins.option in (3, 7) else 0)
+        ext = EXTEND_NAMES[ins.option] if ins.option != 3 else ""
+        s = f"[{base}, {idx}"
+        if ext:
+            s += f", {ext}"
+        if ins.shift_amt:
+            s += f" #{ins.shift_amt}"
+        return s + "]"
+    if ins.kind in ("ldst_post", "ldp", "stp") and ins.wback == 2:
+        return f"[{base}], {_imm(ins.imm)}"
+    if ins.kind in ("ldst_pre", "ldp", "stp") and ins.wback == 1:
+        return f"[{base}, {_imm(ins.imm)}]!"
+    if ins.imm == 0:
+        return f"[{base}]"
+    return f"[{base}, {_imm(ins.imm)}]"

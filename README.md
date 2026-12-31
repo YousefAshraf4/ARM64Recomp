@@ -1,21 +1,186 @@
-# my-project
+# ARM64Recomp
 
-A short description of this project.
+A reverse engineering and native recompilation toolkit for Android APK games.
 
-## About
+ARM64Recomp opens an APK, decodes its binary manifest, DEX files and native ARM64
+libraries, and statically recompiles AArch64 functions from `lib/arm64-v8a/*.so`
+into C++ that can be compiled for a native PC port.
 
-Describe what this project does and why it exists.
+> Status: v0.1 foundation. The APK/manifest/DEX/ELF tools work and the ARM64
+> recompiler turns a core subset of AArch64 into C++ that compiles and runs.
+> See [Scope and roadmap](#scope-and-roadmap) for what is not done yet.
+
+## Features
+
+- **APK overview (`info`)**: package, version, SDK levels, activities, services,
+  permissions, DEX files and native libraries by ABI.
+- **Binary manifest decoder (`manifest`)**: converts `AndroidManifest.xml`
+  (AXML) into readable XML text.
+- **DEX browser (`dex`)**: parses `classes*.dex` and lists classes, methods,
+  fields, native methods and methods with Dalvik code.
+- **Native library inspection (`libinfo`, `libs`)**: ELF64 AArch64 parser with
+  segments, SONAME, `DT_NEEDED`, exported and imported symbols and `init_array`.
+- **Function discovery (`functions`)**: recursive traversal from symbols,
+  `init_array` and call targets to recover functions without a symbol table.
+- **AArch64 disassembler (`disasm`)**: decodes a core subset of the ARM64
+  integer instruction set (moves, arithmetic, logical, bitfield, branches,
+  calls, loads/stores, conditionals, division, multiply/add).
+- **Static recompiler (`recompile`)**: emits C++ for discovered functions and
+  the runtime header (`runtime/arm64_runtime.hpp`) that implements the AArch64
+  register file, flags, memory model, helpers and a dispatch table. Generated
+  code is portable C++17 (GCC/Clang, x86-64 or ARM64).
+- **Honest reporting**: unsupported instructions are reported as warnings and
+  log once at runtime instead of failing silently.
+
+## Requirements
+
+- Python 3.10 or newer (standard library only, no packages to install).
+- A C++17 compiler (GCC 11+ or Clang 14+) to build generated output.
+- Network access is not needed.
 
 ## Getting started
 
-Add the steps to install and run this project.
+Run directly from the repository:
 
-## Files
+```bash
+python -m arm64recomp info game.apk
+python -m arm64recomp manifest game.apk -o manifest.xml
+python -m arm64recomp libs game.apk
+python -m arm64recomp dex game.apk --verbose
+python -m arm64recomp dex game.apk --methods native
+```
 
-- `README.md` - this file.
-- `.gitignore` - files that git must not track.
-- `LICENSE` - the MIT license text.
+Native library workflow:
+
+```bash
+# Unzip the APK (or extract one library) first
+python -m arm64recomp libinfo lib/arm64-v8a/libil2cpp.so --symbols
+python -m arm64recomp functions lib/arm64-v8a/libil2cpp.so
+python -m arm64recomp disasm lib/arm64-v8a/libil2cpp.so --func 0x123456
+python -m arm64recomp recompile lib/arm64-v8a/libil2cpp.so -o port/libil2cpp.cpp
+```
+
+`recompile` also copies `arm64_runtime.hpp` next to the generated file. Build it
+with a small harness:
+
+```cpp
+#include "arm64_runtime.hpp"
+namespace arm64recomp {
+void load_image(a64::Context* c);
+bool call_function(a64::Context* c, uint64_t addr);
+}
+
+int main() {
+    a64::Context ctx;
+    arm64recomp::load_image(&ctx);     // loads embedded ELF data segments
+    ctx.x[0] = 2;
+    ctx.x[1] = 3;
+    arm64recomp::call_function(&ctx, 0x1000); // address of the recompiled function
+    return (uint32_t)ctx.x[0];          // return value in x0
+}
+```
+
+```bash
+g++ -O2 -std=c++17 main.cpp libil2cpp.cpp -o port
+```
+
+You can also install the `arm64recomp` command with `pip install .`.
+
+## Options worth knowing
+
+- `recompile --no-image`: do not embed the ELF data segments (useful for very
+  large libraries; load the library image yourself at runtime).
+- `recompile --runtime-dir <dir>`: where to find `arm64_runtime.hpp`.
+- `libinfo --symbols`, `dex --verbose`, `dex --classes TEXT`, `dex --methods TEXT`.
+- `disasm --start 0xADDR --count N` disassembles a raw address range.
+
+## Supported AArch64 instructions (v0.1)
+
+Moves and constants: `MOVZ`, `MOVN`, `MOVK`, `ADR`, `ADRP`.
+Arithmetic: `ADD`/`ADDS`/`SUB`/`SUBS` (immediate, shifted register, extended
+register, with carry), `ADC(S)`, `SBC(S)`, `CMP`/`CMN` aliases, `NEG` aliases.
+Logical: `AND`/`ORR`/`EOR`/`AND(S)`/`BIC`/`ORN`/`EON` (immediate and shifted
+register), `TST`.
+Bitfield: `SBFM`, `BFM`, `UBFM` (covers `LSL`/`LSR`/`ASR`/`UXT*`/`SXT*`/bitfield
+extract and insert aliases).
+Multiply and divide: `MADD`, `MSUB`, `MUL`, `SMADDL`, `SMSUBL`, `UMADDL`,
+`UMSUBL`, `SMULH`, `UMULH`, `UDIV`, `SDIV`, `LSLV`, `LSRV`, `ASRV`, `RORV`.
+Bit manipulation: `RBIT`, `REV`, `REV16`, `REV32`, `CLZ`, `CLS`.
+Conditionals: `CSEL`, `CSINC`, `CSINV`, `CSNEG` (covers `CSET`, `CINC`, ...),
+`CCMP`, `CCMN`.
+Branches: `B`, `BL`, `B.cond`, `CBZ`, `CBNZ`, `TBZ`, `TBNZ`, `BR`, `BLR`, `RET`.
+Memory: `LDR`/`STR` (byte, halfword, word, doubleword, signed loads, unsigned
+offset, unscaled, pre/post-indexed, register offset), `LDR` literal, `LDP`/`STP`
+(offset, pre/post-indexed), `LDPSW`.
+System: `NOP`, hints and memory barriers (as no-ops), `SVC` (logged).
+
+Not supported yet: NEON/SIMD and floating point, acquire/release atomics,
+exclusives, pointer authentication, `MRS`/`MSR`, and some system instructions.
+They are decoded as unsupported, reported on stderr and skipped at runtime.
+
+## Scope and roadmap
+
+v0.1 delivers the analysis toolkit and the recompiler core. A complete PC port
+of a commercial Android game also needs:
+
+1. **More of the ISA**: scalar floating point, NEON/SIMD, atomics (`LDXR`/`STXR`,
+   `LDAR`/`STLR`), pointer authentication and PAC-aware prologues.
+2. **Linkage and relocations**: resolve PLT/GOT entries and relocations so calls
+   into `libc`, `liblog`, `libOpenSLES`, JNI and other Android libraries can be
+   routed to host stubs (audio, input, files, EGL/Vulkan, logging).
+3. **Android/JNI runtime layer**: provide `JNIEnv`, `JavaVM`, `ANativeActivity`
+   and common `libc`/`pthread`/`dlopen` functions, plus an ELF loader for the
+   remaining libraries of the APK.
+4. **DEX decompilation**: v0.1 parses DEX metadata (classes, methods, fields,
+   native flags, code presence). A Java/C++ decompiler for Dalvik bytecode and
+   il2cpp metadata (`global-metadata.dat`) is the next big step.
+5. **Better recovery**: `.eh_frame`-based function discovery, switch jump table
+   resolution, indirect call classification, and function-level optimisation
+   (register caching, direct calls instead of dispatch).
+6. **Rendering and platform layer**: map Unity/Unreal/native renderer entry
+   points to a PC window, audio and input backend.
+
+## Project layout
+
+```
+arm64recomp/
+  cli.py         command line interface
+  apk.py         APK (ZIP) access, AXML manifest parser, summary
+  dex.py         DEX parser (strings, types, protos, classes, methods, fields)
+  elf.py         ELF64 loader (segments, sections, symbols, dynamic)
+  arm64.py       AArch64 decoder
+  disasm.py      AArch64 disassembly text
+  analysis.py    function discovery
+  codegen.py     C++ code generator
+runtime/
+  arm64_runtime.hpp   runtime used by generated C++ ports
+tests/
+  run_tests.py   builds a synthetic APK/ARM64 library and checks everything
+```
+
+## Tests
+
+```bash
+python tests/run_tests.py
+```
+
+The test builds a synthetic APK (binary manifest, DEX and an ARM64 ELF shared
+library) in a temporary folder, runs all CLI commands, recompiles the library,
+compiles the generated C++ with `g++` and runs it to check computed results.
+
+## Similar projects
+
+These tools use the same static recompilation idea for other systems:
+
+- Multi-system: RetroRecomp
+- Nintendo: N64Recomp / N64: Recompiled, gba-recomp, DolRecomp, switch2-recomp
+- PlayStation: PSXRecomp, RecompOne, PS2Recomp, ps2-native-recomp, ps3recomp,
+  psprecomp, Yakumo
+- Xbox: XboxXBERecomp, XenonRecomp, ReXGlue
+
+ARM64Recomp applies the same approach to Android APKs and their ARM64 native
+libraries.
 
 ## License
 
-This project uses the MIT license. See the `LICENSE` file.
+MIT. See the [LICENSE](LICENSE) file.

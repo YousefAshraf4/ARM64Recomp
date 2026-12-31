@@ -1,0 +1,385 @@
+// ARM64Recomp runtime. Include this header in generated recompiled C++ output.
+// MIT license.
+#pragma once
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <unordered_map>
+
+namespace a64 {
+
+constexpr uint32_t FLAG_N = 1u << 31;
+constexpr uint32_t FLAG_Z = 1u << 30;
+constexpr uint32_t FLAG_C = 1u << 29;
+constexpr uint32_t FLAG_V = 1u << 28;
+
+struct Context {
+    uint64_t x[31];
+    uint64_t sp = 0;
+    uint32_t flags = 0;
+    uint64_t pc = 0;
+    bool halted = false;
+
+    struct Page {
+        uint8_t b[4096];
+        Page() { std::memset(b, 0, sizeof(b)); }
+    };
+    std::unordered_map<uint64_t, std::unique_ptr<Page>> pages;
+
+    uint64_t unsupported = 0;
+    uint32_t logged = 0;
+    uint32_t log_limit = 16;
+
+    Context() { std::memset(x, 0, sizeof(x)); }
+
+    inline uint8_t* page(uint64_t addr) {
+        uint64_t base = addr & ~0xFFFULL;
+        auto it = pages.find(base);
+        if (it == pages.end()) {
+            auto p = std::make_unique<Page>();
+            uint8_t* raw = p->b;
+            pages.emplace(base, std::move(p));
+            return raw;
+        }
+        return it->second->b;
+    }
+    inline uint8_t read8(uint64_t a) { return page(a)[a & 0xFFF]; }
+    inline void write8(uint64_t a, uint8_t v) { page(a)[a & 0xFFF] = v; }
+    inline uint64_t read(uint64_t a, unsigned bytes) {
+        uint64_t v = 0;
+        for (unsigned i = 0; i < bytes; ++i) v |= (uint64_t)read8(a + i) << (8 * i);
+        return v;
+    }
+    inline void write(uint64_t a, uint64_t v, unsigned bytes) {
+        for (unsigned i = 0; i < bytes; ++i) write8(a + i, (uint8_t)(v >> (8 * i)));
+    }
+    inline void map_range(uint64_t addr, const uint8_t* data, size_t len) {
+        for (size_t i = 0; i < len; ++i) write8(addr + i, data[i]);
+    }
+    void unimplemented(uint64_t at, uint32_t word, const char* name) {
+        ++unsupported;
+        if (logged < log_limit) {
+            ++logged;
+            std::fprintf(stderr, "[ARM64Recomp] unsupported instruction %s at 0x%llX (0x%08X)\n",
+                         name ? name : "?", (unsigned long long)at, word);
+        }
+    }
+    void unimplemented_call(uint64_t target) {
+        ++unsupported;
+        if (logged < log_limit) {
+            ++logged;
+            std::fprintf(stderr, "[ARM64Recomp] call to unknown address 0x%llX\n",
+                         (unsigned long long)target);
+        }
+    }
+};
+
+// ---------------------------------------------------------------- registers
+inline uint64_t rget(Context* c, int n, bool sp) {
+    if (n == 31) return sp ? c->sp : 0ULL;
+    return c->x[n];
+}
+inline void rset(Context* c, int n, uint64_t v, bool sp) {
+    if (n == 31) { if (sp) c->sp = v; return; }
+    c->x[n] = v;
+}
+inline void set_pc(Context* c, uint64_t v) { c->pc = v; }
+
+inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }
+inline uint64_t trunc_sf(uint64_t v, int sf) { return sf ? v : (v & 0xFFFFFFFFULL); }
+inline int64_t sext_sf(uint64_t v, int sf) {
+    return sf ? (int64_t)v : (int64_t)(int32_t)(uint32_t)v;
+}
+inline uint64_t sign_extend(uint64_t v, unsigned bits) {
+    if (bits >= 64) return v;
+    uint64_t m = 1ULL << (bits - 1);
+    v &= (1ULL << bits) - 1;
+    return (v ^ m) - m;
+}
+
+// ---------------------------------------------------------------- arithmetic
+inline uint64_t addc_op(uint64_t a, uint64_t b, uint32_t cin, int sf, uint32_t* flags, bool set) {
+    uint64_t m = mask_sf(sf);
+    a &= m; b &= m;
+    uint64_t sum = a + b;
+    uint32_t c1 = sf ? (uint32_t)(sum < a) : (uint32_t)((sum >> 32) & 1);
+    uint64_t sum2 = sum + cin;
+    uint32_t c2 = sf ? (uint32_t)(sum2 < sum) : (uint32_t)((sum2 >> 32) & 1);
+    sum = sum2;
+    uint64_t r = sf ? sum : (sum & 0xFFFFFFFFULL);
+    if (set) {
+        uint32_t signbit = sf ? 63u : 31u;
+        uint32_t N = (uint32_t)((r >> signbit) & 1);
+        uint32_t Z = (r == 0) ? 1 : 0;
+        uint32_t C = c1 | c2;
+        uint32_t V = (uint32_t)(((~(a ^ b)) & (a ^ r)) >> signbit) & 1;
+        *flags = (N << 31) | (Z << 30) | (C << 29) | (V << 28);
+    }
+    return r;
+}
+inline uint64_t add_op(uint64_t a, uint64_t b, int sf, uint32_t* flags, bool set) {
+    return addc_op(a, b, 0, sf, flags, set);
+}
+inline uint64_t sub_op(uint64_t a, uint64_t b, int sf, uint32_t* flags, bool set) {
+    uint64_t m = mask_sf(sf);
+    return addc_op(a, (~b) & m, 1, sf, flags, set);
+}
+inline uint64_t adc_op(uint64_t a, uint64_t b, int sf, uint32_t* flags, bool set) {
+    uint32_t cin = (*flags & FLAG_C) ? 1u : 0u;
+    return addc_op(a, b, cin, sf, flags, set);
+}
+inline uint64_t sbc_op(uint64_t a, uint64_t b, int sf, uint32_t* flags, bool set) {
+    uint64_t m = mask_sf(sf);
+    uint32_t cin = (*flags & FLAG_C) ? 1u : 0u;
+    return addc_op(a, (~b) & m, cin, sf, flags, set);
+}
+
+inline uint64_t shift_val(uint64_t v, int type, unsigned amt, int sf) {
+    unsigned width = sf ? 64u : 32u;
+    v = trunc_sf(v, sf);
+    amt &= (sf ? 63u : 31u);
+    switch (type) {
+        case 0: return trunc_sf(v << amt, sf);                 // LSL
+        case 1: return v >> amt;                               // LSR
+        case 2: return trunc_sf((uint64_t)(sext_sf(v, sf) >> amt), sf); // ASR
+        default: {                                             // ROR
+            if (amt == 0) return v;
+            uint64_t m = mask_sf(sf);
+            v &= m;
+            return ((v >> amt) | (v << (width - amt))) & m;
+        }
+    }
+}
+inline uint64_t extend_val(uint64_t v, int option, unsigned shift, int sf) {
+    unsigned srcbits = ((option & 3) == 3) ? (sf ? 64u : 32u) : (8u << (option & 3));
+    uint64_t val;
+    if (srcbits == 64) val = v;
+    else if (option >= 4) val = (uint64_t)sign_extend(v, srcbits);
+    else val = v & ((1ULL << srcbits) - 1);
+    val <<= shift;
+    return trunc_sf(val, sf);
+}
+inline uint64_t extend_v64(uint64_t v, int option, unsigned shift) {
+    unsigned bits = ((option & 3) == 3) ? 64u : (8u << (option & 3));
+    uint64_t val = (bits == 64) ? v : ((option >= 4) ? (uint64_t)sign_extend(v, bits)
+                                                     : (v & ((1ULL << bits) - 1)));
+    return val << shift;
+}
+
+// Logical operations: 0 and, 1 bic, 2 orr, 3 orn, 4 eor, 5 eon, 6 ands, 7 bics
+inline uint64_t logic_op(uint64_t a, uint64_t b, int op, int sf, uint32_t* flags) {
+    uint64_t r;
+    switch (op) {
+        case 0: case 6: r = a & b; break;
+        case 1: case 7: r = a & ~b; break;
+        case 2: r = a | b; break;
+        case 3: r = a | ~b; break;
+        case 4: r = a ^ b; break;
+        default: r = a ^ ~b; break; // eon
+    }
+    r = trunc_sf(r, sf);
+    if (op >= 6) {
+        uint32_t sign = (uint32_t)((r >> (sf ? 63 : 31)) & 1);
+        *flags = (sign << 31) | ((r == 0 ? 1u : 0u) << 30);
+    }
+    return r;
+}
+
+inline bool cond_ok(uint32_t f, unsigned cond) {
+    if (cond >= 14) return true;
+    bool N = (f >> 31) & 1, Z = (f >> 30) & 1, C = (f >> 29) & 1, V = (f >> 28) & 1;
+    bool r = false;
+    switch (cond >> 1) {
+        case 0: r = Z; break;
+        case 1: r = C; break;
+        case 2: r = N; break;
+        case 3: r = V; break;
+        case 4: r = C && !Z; break;
+        case 5: r = (N == V); break;
+        case 6: r = (N == V) && !Z; break;
+    }
+    return (cond & 1) ? !r : r;
+}
+
+inline uint64_t madd_op(uint64_t a, uint64_t b, uint64_t c, int sf) {
+    return trunc_sf(a * b + c, sf);
+}
+inline uint64_t msub_op(uint64_t a, uint64_t b, uint64_t c, int sf) {
+    return trunc_sf(c - a * b, sf);
+}
+inline uint64_t umaddl_op(uint64_t a, uint64_t b, uint64_t c) {
+    return (uint64_t)(a & 0xFFFFFFFFULL) * (uint64_t)(b & 0xFFFFFFFFULL) + c;
+}
+inline uint64_t umsubl_op(uint64_t a, uint64_t b, uint64_t c) {
+    return c - (uint64_t)(a & 0xFFFFFFFFULL) * (uint64_t)(b & 0xFFFFFFFFULL);
+}
+inline uint64_t smaddl_op(uint64_t a, uint64_t b, uint64_t c) {
+    return (uint64_t)((int64_t)(int32_t)(uint32_t)a * (int64_t)(int32_t)(uint32_t)b) + c;
+}
+inline uint64_t smsubl_op(uint64_t a, uint64_t b, uint64_t c) {
+    return c - (uint64_t)((int64_t)(int32_t)(uint32_t)a * (int64_t)(int32_t)(uint32_t)b);
+}
+inline uint64_t smulh_op(uint64_t a, uint64_t b) {
+#if defined(__SIZEOF_INT128__)
+    __int128 p = (__int128)(int64_t)a * (__int128)(int64_t)b;
+    return (uint64_t)(p >> 64);
+#else
+    (void)a; (void)b; return 0;
+#endif
+}
+inline uint64_t umulh_op(uint64_t a, uint64_t b) {
+#if defined(__SIZEOF_INT128__)
+    unsigned __int128 p = (unsigned __int128)a * (unsigned __int128)b;
+    return (uint64_t)(p >> 64);
+#else
+    (void)a; (void)b; return 0;
+#endif
+}
+inline uint64_t udiv_op(uint64_t a, uint64_t b, int sf) {
+    uint64_t m = mask_sf(sf);
+    a &= m; b &= m;
+    if (b == 0) return 0;
+    return a / b;
+}
+inline uint64_t sdiv_op(uint64_t a, uint64_t b, int sf) {
+    if (sf) {
+        int64_t x = (int64_t)a, y = (int64_t)b;
+        if (y == 0) return 0;
+        if (x == INT64_MIN && y == -1) return (uint64_t)x;
+        return (uint64_t)(x / y);
+    }
+    int32_t x = (int32_t)(uint32_t)a, y = (int32_t)(uint32_t)b;
+    if (y == 0) return 0;
+    if (x == INT32_MIN && y == -1) return (uint64_t)(uint32_t)x;
+    return (uint64_t)(uint32_t)(x / y);
+}
+
+inline uint64_t rev64_bits(uint64_t v, unsigned bytes) {
+    uint64_t r = 0;
+    for (unsigned i = 0; i < bytes; ++i) r |= ((v >> (8 * i)) & 0xFFULL) << (8 * (bytes - 1 - i));
+    return r;
+}
+inline uint64_t rbit_op(uint64_t v, int sf) {
+    unsigned bits = sf ? 64u : 32u;
+    v = trunc_sf(v, sf);
+    uint64_t r = 0;
+    for (unsigned i = 0; i < bits; ++i) r |= ((v >> i) & 1ULL) << (bits - 1 - i);
+    return r;
+}
+inline uint64_t rev16_op(uint64_t v, int sf) {
+    unsigned bits = sf ? 64u : 32u;
+    v = trunc_sf(v, sf);
+    uint64_t r = 0;
+    for (unsigned i = 0; i < bits; i += 16) {
+        uint64_t h = (v >> i) & 0xFFFFULL;
+        h = ((h & 0xFF) << 8) | ((h >> 8) & 0xFF);
+        r |= h << i;
+    }
+    return r;
+}
+inline uint64_t rev32_op(uint64_t v, int sf) {
+    v = trunc_sf(v, sf);
+    uint64_t lo = rev64_bits((uint32_t)v, 4);
+    if (!sf) return lo;
+    uint64_t hi = rev64_bits((uint32_t)(v >> 32), 4);
+    return lo | (hi << 32);
+}
+inline uint64_t rev_op(uint64_t v, int sf) {
+    return rev64_bits(trunc_sf(v, sf), sf ? 8u : 4u);
+}
+inline uint64_t clz_op(uint64_t v, int sf) {
+    if (sf) {
+        if (v == 0) return 64;
+        uint64_t n = 0;
+        for (int i = 63; i >= 0 && ((v >> i) & 1ULL) == 0; --i) ++n;
+        return n;
+    }
+    uint32_t w = (uint32_t)v;
+    if (w == 0) return 32;
+    uint64_t n = 0;
+    for (int i = 31; i >= 0 && ((w >> i) & 1u) == 0; --i) ++n;
+    return n;
+}
+inline uint64_t cls_op(uint64_t v, int sf) {
+    v = trunc_sf(v, sf);
+    unsigned sign = (unsigned)((v >> (sf ? 63 : 31)) & 1ULL);
+    if (sign) v = (~v) & mask_sf(sf);
+    return clz_op(v, sf) > 0 ? clz_op(v, sf) - 1 : (sf ? 63u : 31u);
+}
+
+inline int highest_bit(uint32_t v) {
+    int p = -1;
+    while (v) { ++p; v >>= 1; }
+    return p;
+}
+inline void decode_bit_masks(uint32_t n, uint32_t imms, uint32_t immr, int datasize,
+                             uint64_t* wmask, uint64_t* tmask) {
+    uint32_t upper = (n << 6) | ((~imms) & 0x3F);
+    int length = highest_bit(upper);
+    if (length < 1) { *wmask = 0; *tmask = 0; return; }
+    uint32_t levels = (1u << length) - 1;
+    uint32_t S = imms & levels, R = immr & levels;
+    uint32_t diff = (S - R) & levels;
+    unsigned esize = 1u << length;
+    uint64_t welem = (S + 1 >= 64) ? ~0ULL : ((1ULL << (S + 1)) - 1ULL);
+    uint64_t telem = (diff + 1 >= 64) ? ~0ULL : ((1ULL << (diff + 1)) - 1ULL);
+    uint64_t emask = (esize >= 64) ? ~0ULL : ((1ULL << esize) - 1ULL);
+    R %= esize;
+    uint64_t wr = (R == 0) ? (welem & emask)
+                           : ((((welem & emask) >> R) | ((welem & emask) << (esize - R))) & emask);
+    uint64_t w = 0, t = 0;
+    for (unsigned off = 0; off < (unsigned)datasize; off += esize) {
+        w |= wr << off;
+        t |= telem << off;
+    }
+    uint64_t dm = mask_sf(datasize == 64 ? 1 : 0);
+    *wmask = w & dm;
+    *tmask = t & dm;
+}
+// opc: 0 SBFM, 1 BFM, 2 UBFM. packed = (immr << 6) | imms.
+inline uint64_t bfm_op(uint64_t dst, uint64_t src, unsigned packed, int opc, int sf) {
+    unsigned immr = (packed >> 6) & 0x3F, imms = packed & 0x3F;
+    int datasize = sf ? 64 : 32;
+    uint64_t dm = mask_sf(sf);
+    uint64_t wmask = 0, tmask = 0;
+    decode_bit_masks((uint32_t)sf, imms, immr, datasize, &wmask, &tmask);
+    uint64_t sv = trunc_sf(src, sf);
+    unsigned R = immr % (unsigned)datasize;
+    uint64_t rorv = R ? (((sv >> R) | (sv << (datasize - R))) & dm) : sv;
+    uint64_t bot = (trunc_sf(dst, sf) & (~wmask & dm)) | (rorv & wmask);
+    uint64_t res;
+    if (opc == 1) res = bot;
+    else if (opc == 2) res = bot & tmask;
+    else {
+        unsigned S = imms % (unsigned)datasize;
+        uint32_t top = (uint32_t)((sv >> S) & 1);
+        res = top ? (bot | (~tmask & dm)) : (bot & tmask);
+    }
+    return trunc_sf(res, sf);
+}
+
+inline uint64_t csel_op(Context* c, int op2, uint64_t a, uint64_t b, unsigned cond, int sf) {
+    bool ok = cond_ok(c->flags, cond);
+    uint64_t r;
+    if (ok) r = a;
+    else if (op2 == 0) r = b;
+    else if (op2 == 1) r = b + 1;
+    else if (op2 == 2) r = ~b;
+    else r = (uint64_t)(-(int64_t)b);
+    return trunc_sf(r, sf);
+}
+inline void ccmp_op(Context* c, uint64_t a, uint64_t b, unsigned cond, unsigned nzcv,
+                    int sf, bool sub, bool use_imm) {
+    if (cond_ok(c->flags, cond)) {
+        uint32_t nf = 0;
+        if (sub) sub_op(a, use_imm ? b : b, sf, &nf, true);
+        else add_op(a, b, sf, &nf, true);
+        c->flags = nf;
+    } else {
+        c->flags = (nzcv & 0xFu) << 28;
+    }
+}
+
+} // namespace a64

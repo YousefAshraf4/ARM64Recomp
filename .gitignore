@@ -14,12 +14,17 @@ vendor/
 dist/
 build/
 out/
+*.exe
+*.obj
+*.o
 
 # Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+*.egg-info/
+.pytest_cache/
 
 # Logs
 *.log

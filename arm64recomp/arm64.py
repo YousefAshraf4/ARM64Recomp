@@ -1,0 +1,525 @@
+"""AArch64 (ARM64) instruction decoder and disassembler (core integer subset)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+COND_NAMES = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
+              "gt", "le", "al", "nv"]
+SHIFT_NAMES = ["lsl", "lsr", "asr", "ror"]
+EXTEND_NAMES = ["uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"]
+
+
+@dataclass
+class Insn:
+    addr: int
+    word: int
+    kind: str = "unsupported"
+    name: str = ".inst"
+    rd: int = 31
+    rn: int = 31
+    rm: int = 31
+    ra: int = 31
+    rt2: int = 31
+    cond: int = 14
+    sf: int = 0            # 0 = 32-bit, 1 = 64-bit
+    size: int = 0          # memory access size in bytes
+    signed: bool = False
+    imm: int = 0
+    shift_type: int = 0
+    shift_amt: int = 0
+    option: int = 0
+    setflags: bool = False
+    sp_rd: bool = False    # register 31 in the rd field means SP
+    sp_rn: bool = False    # register 31 in the rn field means SP
+    wback: int = 0         # 0 none, 1 pre-index, 2 post-index
+    target: int = -1       # absolute branch target
+    ram: int = 0           # bits [4:0] for W register result (32-bit)
+    supported: bool = True
+    text: str = ""
+
+    @property
+    def is_branch(self) -> bool:
+        return self.kind in ("b", "bl", "bcond", "cbz", "cbnz", "tbz", "tbnz", "br", "blr", "ret")
+
+    @property
+    def is_direct_branch(self) -> bool:
+        return self.kind in ("b", "bl", "bcond", "cbz", "cbnz", "tbz", "tbnz")
+
+
+def sext(v: int, bits: int) -> int:
+    m = 1 << (bits - 1)
+    v &= (1 << bits) - 1
+    return (v ^ m) - m
+
+
+def _ror(v: int, r: int, width: int) -> int:
+    r %= width
+    m = (1 << width) - 1
+    v &= m
+    if r == 0:
+        return v
+    return ((v >> r) | (v << (width - r))) & m
+
+
+def decode_bit_masks(n: int, imms: int, immr: int, immediate: bool, datasize: int):
+    """ARM 'DecodeBitMasks'. Returns (wmask, tmask) or None when invalid."""
+    upper = (n << 6) | ((~imms) & 0x3F)
+    if upper == 0:
+        return None
+    length = upper.bit_length() - 1
+    if length < 1:
+        return None
+    levels = (1 << length) - 1
+    if immediate and (imms & levels) == levels:
+        return None
+    S = imms & levels
+    R = immr & levels
+    diff = (S - R) & levels
+    esize = 1 << length
+    if esize > datasize:
+        return None
+    welem = (1 << (S + 1)) - 1
+    telem = (1 << (diff + 1)) - 1
+    wrot = _ror(welem, R, esize)
+    wmask = 0
+    tmask = 0
+    for i in range(datasize // esize):
+        wmask |= wrot << (i * esize)
+        tmask |= telem << (i * esize)
+    m = (1 << datasize) - 1
+    return wmask & m, tmask & m
+
+
+def gpr(n: int, sf: int, sp: bool = False) -> str:
+    if n == 31:
+        if sp:
+            return "sp"
+        return "xzr" if sf else "wzr"
+    return f"{'x' if sf else 'w'}{n}"
+
+
+def parse_insn(word: int, addr: int) -> Insn:
+    i = Insn(addr=addr, word=word)
+    sf = (word >> 31) & 1
+    i.sf = sf
+    i.rd = word & 31
+    i.rn = (word >> 5) & 31
+    i.rm = (word >> 16) & 31
+    i.cond = word & 15
+
+    def done(kind: str, name: str, sup: bool = True) -> Insn:
+        i.kind = kind
+        i.name = name
+        i.supported = sup
+        return i
+
+    # ---- PC-relative addressing -------------------------------------------
+    if (word & 0x1F000000) == 0x10000000:
+        op = (word >> 31) & 1
+        immlo = (word >> 29) & 3
+        immhi = (word >> 5) & 0x7FFFF
+        imm = sext((immhi << 2) | immlo, 21)
+        i.rd = word & 31
+        i.setflags = False
+        i.sp_rd = False
+        if op == 0:
+            i.imm = imm
+            i.target = addr + imm
+        else:
+            i.imm = imm << 12
+            i.target = (addr & ~0xFFF) + i.imm
+        return done("adr" if op == 0 else "adrp", "adr" if op == 0 else "adrp")
+
+    # ---- Add/sub (immediate) ---------------------------------------------
+    if (word & 0x1F000000) == 0x11000000:
+        sub = (word >> 30) & 1
+        S = (word >> 29) & 1
+        sh = (word >> 22) & 1
+        imm12 = (word >> 10) & 0xFFF
+        i.setflags = bool(S)
+        i.imm = imm12 << (12 if sh else 0)
+        i.sp_rd = (not S) and i.rd == 31
+        i.sp_rn = True
+        kind = ("sub" if sub else "add") + ("s" if S else "") + "_imm"
+        nm = ("subs" if sub else "adds") if S else ("sub" if sub else "add")
+        i.rm = 31
+        return done(kind, nm)
+
+    # ---- Logical (immediate) ---------------------------------------------
+    if (word & 0x1F800000) == 0x12000000:
+        opc = (word >> 29) & 3
+        n = (word >> 22) & 1
+        immr = (word >> 16) & 0x3F
+        imms = (word >> 10) & 0x3F
+        datasize = 64 if sf else 32
+        if sf == 0 and n != 0:
+            return done("unsupported", ".inst", False)
+        masks = decode_bit_masks(n, imms, immr, True, datasize)
+        if masks is None:
+            return done("unsupported", ".inst", False)
+        i.imm = masks[0]
+        names = ["and", "orr", "eor", "ands"]
+        i.setflags = opc == 3
+        i.sp_rd = opc != 3 and i.rd == 31
+        i.sp_rn = True
+        return done(names[opc] + "_imm", names[opc])
+
+    # ---- Move wide (immediate) -------------------------------------------
+    if (word & 0x1F800000) == 0x12800000:
+        opc = (word >> 29) & 3
+        hw = (word >> 21) & 3
+        imm16 = (word >> 5) & 0xFFFF
+        if opc == 0:
+            kind, nm = "movn", "movn"
+        elif opc == 2:
+            kind, nm = "movz", "movz"
+        elif opc == 3:
+            kind, nm = "movk", "movk"
+        else:
+            return done("unsupported", ".inst", False)
+        if sf == 0:
+            if hw >= 2:
+                return done("unsupported", ".inst", False)
+        i.imm = imm16
+        i.shift_amt = hw * 16
+        i.shift_type = 0
+        return done(kind, nm)
+
+    # ---- Bitfield ---------------------------------------------------------
+    if (word & 0x1F800000) == 0x13000000:
+        opc = (word >> 29) & 3
+        n = (word >> 22) & 1
+        immr = (word >> 16) & 0x3F
+        imms = (word >> 10) & 0x3F
+        datasize = 64 if sf else 32
+        if n != sf or opc == 3:
+            return done("unsupported", ".inst", False)
+        masks = decode_bit_masks(n, imms, immr, False, datasize)
+        if masks is None:
+            return done("unsupported", ".inst", False)
+        i.ram = (immr << 6) | imms   # packed bitfield parameters
+        i.imm = immr
+        i.size = imms
+        return done(["sbfm", "bfm", "ubfm"][opc], ["sbfm", "bfm", "ubfm"][opc])
+
+    # ---- Extract ----------------------------------------------------------
+    if (word & 0x1F800000) == 0x13800000:
+        return done("unsupported", "extr", False)
+
+    # ---- Branches (immediate) --------------------------------------------
+    if (word & 0x7C000000) == 0x14000000:
+        imm26 = sext(word & 0x03FFFFFF, 26)
+        i.target = addr + imm26 * 4
+        bl = (word >> 31) & 1
+        return done("bl" if bl else "b", "bl" if bl else "b")
+
+    if (word & 0x7E000000) == 0x34000000:  # CBZ / CBNZ
+        sf = (word >> 31) & 1
+        i.sf = sf
+        op = (word >> 24) & 1
+        imm19 = sext((word >> 5) & 0x7FFFF, 19)
+        i.rd = word & 31
+        i.target = addr + imm19 * 4
+        return done("cbnz" if op else "cbz", "cbnz" if op else "cbz")
+
+    if (word & 0x7E000000) == 0x36000000:  # TBZ / TBNZ
+        b5 = (word >> 31) & 1
+        op = (word >> 24) & 1
+        b40 = (word >> 19) & 31
+        imm14 = sext((word >> 5) & 0x3FFF, 14)
+        i.rd = word & 31
+        i.imm = (b5 << 5) | b40
+        i.target = addr + imm14 * 4
+        return done("tbnz" if op else "tbz", "tbnz" if op else "tbz")
+
+    if (word & 0xFF000010) == 0x54000000:  # B.cond
+        if (word >> 4) & 1:
+            return done("unsupported", ".inst", False)
+        imm19 = sext((word >> 5) & 0x7FFFF, 19)
+        i.target = addr + imm19 * 4
+        return done("bcond", "b." + COND_NAMES[(word >> 0) & 15])
+
+    # ---- Exception generation / system -----------------------------------
+    if (word & 0xFF000000) == 0xD4000000:
+        opc = (word >> 21) & 7
+        imm16 = (word >> 5) & 0xFFFF
+        if opc == 0 and (word & 0x1F) == 1:
+            i.imm = imm16
+            return done("svc", "svc")
+        return done("unsupported", "brk/system", False)
+
+    if (word & 0xFFC00000) == 0xD5000000:
+        if word == 0xD503201F or (word & 0xFFFFF01F) == 0xD503201F:
+            return done("nop", "nop")
+        if (word & 0xFFFFF000) == 0xD5033000 or (word & 0xFFFFF09F) == 0xD503309F:
+            return done("nop", "fence")  # DMB/DSB/ISB: no-op on PC
+        return done("unsupported", "system", False)
+
+    # ---- Unconditional branch (register) ---------------------------------
+    if (word & 0xFE000000) == 0xD6000000:
+        opc = (word >> 21) & 15
+        rn = (word >> 5) & 31
+        i.rn = rn
+        if opc == 0:
+            return done("br", "br")
+        if opc == 1:
+            return done("blr", "blr")
+        if opc == 2:
+            return done("ret", "ret")
+        return done("unsupported", "branch_reg", False)
+
+    # ---- Load/store pair --------------------------------------------------
+    if ((word >> 27) & 7) == 5 and ((word >> 26) & 1) == 0 and ((word >> 25) & 1) == 0:
+        opc = (word >> 30) & 3
+        op2 = (word >> 23) & 3
+        L = (word >> 22) & 1
+        imm7 = sext((word >> 15) & 0x7F, 7)
+        i.rt2 = (word >> 10) & 31
+        if opc == 3:
+            return done("unsupported", ".inst", False)
+        if opc == 0:
+            i.sf = 0; i.size = 4
+        elif opc == 1:
+            i.sf = 1; i.size = 4; i.signed = True  # LDPSW
+        else:
+            i.sf = 1; i.size = 8
+        if opc == 1 and L == 0:
+            return done("unsupported", ".inst", False)
+        i.imm = imm7 * i.size
+        if op2 == 1:
+            i.wback = 2
+        elif op2 == 3:
+            i.wback = 1
+        elif op2 == 2:
+            i.wback = 0
+        else:
+            return done("unsupported", ".inst", False)
+        i.sp_rn = True
+        base = "ldp" if L else "stp"
+        if opc == 1:
+            base = "ldpsw"
+        nm = base
+        if op2 == 0:
+            nm = "ldnp" if L else "stnp"
+        return done(("ldp" if L else "stp") if npn(op2) else ("ldnp" if L else "stnp"), nm)
+
+    # ---- Load/store register (literal) -----------------------------------
+    if (word & 0x3B000000) == 0x18000000:
+        opc = (word >> 30) & 3
+        imm19 = sext((word >> 5) & 0x7FFFF, 19)
+        i.imm = imm19 * 4
+        i.target = addr + i.imm
+        i.rd = word & 31
+        if opc == 0:
+            i.sf = 0; i.size = 4; return done("ldr_lit", "ldr")
+        if opc == 1:
+            i.sf = 1; i.size = 8; return done("ldr_lit", "ldr")
+        if opc == 2:
+            i.sf = 1; i.size = 4; i.signed = True; return done("ldr_lit", "ldrsw")
+        return done("unsupported", "prfm", False)
+
+    # ---- Loads and stores -------------------------------------------------
+    if ((word >> 27) & 7) == 7 and ((word >> 26) & 1) == 0:
+        size = (word >> 30) & 3
+        opc = (word >> 22) & 3
+        if ((word >> 24) & 3) == 1 and not (size == 3 and opc == 2):
+            return decode_ldst(i, word, size, opc, "unsigned", 12, done)
+        if ((word >> 24) & 3) == 0:
+            sub = (word >> 10) & 3
+            if sub == 0:
+                return decode_ldst(i, word, size, opc, "unscaled", 9, done)
+            if sub == 1:
+                i.wback = 2
+                return decode_ldst(i, word, size, opc, "post", 9, done)
+            if sub == 3:
+                i.wback = 1
+                return decode_ldst(i, word, size, opc, "pre", 9, done)
+            if sub == 2:
+                return decode_ldst_reg(i, word, size, opc, done)
+        return done("unsupported", ".inst", False)
+
+    # ---- Data processing (register) --------------------------------------
+    if (word & 0x1F000000) == 0x0A000000:  # logical shifted register
+        opc = (word >> 29) & 3
+        shift = (word >> 22) & 3
+        N = (word >> 21) & 1
+        imm6 = (word >> 10) & 0x3F
+        if sf == 0 and imm6 >= 32:
+            return done("unsupported", ".inst", False)
+        names = [["and", "bic"], ["orr", "orn"], ["eor", "eon"], ["ands", "bics"]]
+        i.shift_type = shift
+        i.shift_amt = imm6
+        i.setflags = opc == 3
+        return done(names[opc][N] + "_reg", names[opc][N])
+
+    if (word & 0x1F200000) == 0x0B000000:  # add/sub (shifted register)
+        op = (word >> 30) & 1
+        S = (word >> 29) & 1
+        shift = (word >> 22) & 3
+        imm6 = (word >> 10) & 0x3F
+        if shift == 3 or (sf == 0 and imm6 >= 32):
+            return done("unsupported", ".inst", False)
+        i.shift_type = shift
+        i.shift_amt = imm6
+        i.setflags = bool(S)
+        kind = ("sub" if op else "add") + ("s" if S else "") + "_reg"
+        nm = ("subs" if op else "adds") if S else ("sub" if op else "add")
+        return done(kind, nm)
+
+    if (word & 0x1F200000) == 0x0B200000:  # add/sub (extended register)
+        op = (word >> 30) & 1
+        S = (word >> 29) & 1
+        option = (word >> 13) & 7
+        imm3 = (word >> 10) & 7
+        i.option = option
+        i.shift_amt = imm3
+        i.setflags = bool(S)
+        i.sp_rd = (not S) and i.rd == 31
+        i.sp_rn = True
+        kind = ("sub" if op else "add") + ("s" if S else "") + "_ext"
+        nm = ("subs" if op else "adds") if S else ("sub" if op else "add")
+        return done(kind, nm)
+
+    # Add/sub with carry (ADC/ADCS/SBC/SBCS): bits 28..21 = 11010000
+    if (word & 0x1FE00000) == 0x1A000000:
+        op = (word >> 30) & 1
+        S = (word >> 29) & 1
+        i.setflags = bool(S)
+        kind = ("sbc" if op else "adc") + ("s" if S else "")
+        return done(kind, ("sbcs" if S else "sbc") if op else ("adcs" if S else "adc"))
+
+    # Conditional compare (CCMP/CCMN): bits 28..21 = 11010010, bit11 = 0
+    if (word & 0x1FE00800) == 0x1A400000:
+        op = (word >> 30) & 1
+        i.cond = (word >> 12) & 15
+        i.rm = (word >> 16) & 31
+        i.rn = (word >> 5) & 31
+        i.imm = word & 15
+        i.option = (word >> 10) & 1  # 1 = immediate (use nzcv)
+        return done("ccmp", "ccmn" if op else "ccmp")
+
+    # Conditional select: bits 28..21 = 11010100
+    if (word & 0x1FE00000) == 0x1A800000:
+        op2 = (word >> 10) & 3
+        i.cond = (word >> 12) & 15
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        kinds = ["csel", "csinc", "csinv", "csneg"]
+        return done(kinds[op2], kinds[op2])
+
+    # Data-processing (2 source): bits 28..21 = 11010110, bit30 = 0
+    if (word & 0x7FE00000) == 0x1AC00000:
+        opcode = (word >> 10) & 0x3F
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        table = {2: "udiv", 3: "sdiv", 8: "lslv", 9: "lsrv", 10: "asrv", 11: "rorv"}
+        if opcode in table:
+            return done(table[opcode], table[opcode])
+        return done("unsupported", ".inst", False)
+
+    # Data-processing (1 source): bits 28..21 = 11010110, bit30 = 1
+    if (word & 0x5FE00000) == 0x5AC00000:
+        opcode = (word >> 10) & 0x3F
+        table = {0: "rbit", 1: "rev16", 2: "rev32", 3: "rev", 4: "clz", 5: "cls"}
+        if opcode in table:
+            return done(table[opcode], table[opcode])
+        return done("unsupported", ".inst", False)
+
+    # Data-processing (3 source): bits 28..24 = 11011
+    if (word & 0x1F000000) == 0x1B000000:
+        op31 = (word >> 21) & 7
+        o0 = (word >> 15) & 1
+        i.ra = (word >> 10) & 31
+        if op31 == 0 and sf == 0:
+            return done("msub" if o0 else "madd", "msub" if o0 else "madd")
+        if op31 == 0:
+            return done("msub" if o0 else "madd", "msub" if o0 else "madd")
+        if op31 == 1 and sf == 1:
+            return done("smsubl" if o0 else "smaddl", "smsubl" if o0 else "smaddl")
+        if op31 == 5 and sf == 1:
+            return done("umsubl" if o0 else "umaddl", "umsubl" if o0 else "umaddl")
+        if op31 == 2 and sf == 1:
+            return done("smulh", "smulh")
+        if op31 == 6 and sf == 1:
+            return done("umulh", "umulh")
+        return done("unsupported", ".inst", False)
+
+    return done("unsupported", ".inst", False)
+
+
+def npn(op2: int) -> bool:
+    return op2 != 0
+
+
+def decode_ldst(i: Insn, word: int, size: int, opc: int, mode: str, immbits: int, done) -> Insn:
+    imm = sext((word >> 10) & ((1 << immbits) - 1), immbits)
+    i.size = 1 << size
+    i.sf = 1 if size == 3 else 0
+    i.sp_rn = True
+    if opc == 1:
+        i.signed = False
+    elif opc == 0:
+        pass
+    elif opc == 2:
+        i.signed = True
+        i.sf = 1 if size in (0, 1, 2) else 0
+        if size == 2:
+            i.sf = 1  # LDRSW
+        elif size == 3:
+            return done("unsupported", ".inst", False)  # PRFM
+    elif opc == 3:
+        if size == 0:
+            i.signed = True; i.sf = 1  # LDRSB Xt
+        elif size == 1:
+            i.signed = True; i.sf = 1  # LDRSH Xt
+        elif size == 2:
+            return done("unsupported", ".inst", False)  # PRFM
+        else:
+            return done("unsupported", ".inst", False)
+    if opc == 1 and size in (0, 1, 2):
+        i.sf = 0  # LDRB/LDRH/LDR Wt zero-extends
+    if mode == "unsigned":
+        i.imm = imm * i.size
+        i.kind = "ldst_u"
+        kind_main = "ldr" if opc != 0 else "str"
+    else:
+        i.imm = imm
+        i.kind = "ldur" if mode == "unscaled" else ("ldst_pre" if mode == "pre" else "ldst_post")
+        kind_main = ("ldur" if opc == 0 else "ldur")
+    if opc == 0:
+        i.name = "stur" if mode == "unscaled" else "str"
+    elif i.signed:
+        i.name = {1: "ldrsb", 2: "ldrsh", 4: "ldrsw"}.get(i.size, "ldr")
+        if i.size == 4 and i.sf == 1 and opc == 2:
+            i.name = "ldrsw"
+    else:
+        i.name = "ldur" if mode == "unscaled" else "ldr"
+    return done(i.kind, i.name)
+
+
+def decode_ldst_reg(i: Insn, word: int, size: int, opc: int, done) -> Insn:
+    rm = (word >> 16) & 31
+    option = (word >> 13) & 7
+    S = (word >> 12) & 1
+    i.rm = rm
+    i.option = option
+    i.shift_amt = (1 << size) if S else 0
+    i.size = 1 << size
+    i.sf = 1 if size == 3 else 0
+    i.signed = opc >= 2
+    i.sp_rn = True
+    if opc == 0:
+        nm = "str"
+    elif opc == 1:
+        nm = "ldr"
+        if size < 3:
+            i.sf = 0
+    elif opc == 2:
+        nm = {0: "ldrsb", 1: "ldrsh", 2: "ldrsw"}.get(size, "ldr")
+        if size == 2:
+            i.sf = 1
+    else:
+        if size == 3:
+            return done("unsupported", ".inst", False)
+        nm = {0: "ldrsb", 1: "ldrsh"}.get(size, "ldr")
+    return done("ldst_reg", nm)
