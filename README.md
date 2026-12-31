@@ -90,6 +90,7 @@ Native library workflow (use `arm64recomp.cmd` or `py -m arm64recomp` on Windows
 python -m arm64recomp libinfo lib/arm64-v8a/libil2cpp.so --symbols
 python -m arm64recomp functions lib/arm64-v8a/libil2cpp.so
 python -m arm64recomp disasm lib/arm64-v8a/libil2cpp.so --func 0x123456
+python -m arm64recomp strings lib/arm64-v8a/libil2cpp.so --grep http
 python -m arm64recomp recompile lib/arm64-v8a/libil2cpp.so -o port/libil2cpp.cpp
 ```
 
@@ -134,6 +135,7 @@ You can also install the `arm64recomp` command with `pip install .`.
 - `recompile --runtime-dir <dir>`: where to find `arm64_runtime.hpp`.
 - `libinfo --symbols`, `dex --verbose`, `dex --classes TEXT`, `dex --methods TEXT`,
   `dex --code [TEXT]` (Dalvik bytecode disassembly; all methods when TEXT is empty).
+- `strings FILE [-n MIN] [--grep TEXT] [--limit N]`: extract printable strings.
 - `disasm --start 0xADDR --count N` disassembles a raw address range.
 
 ## Supported AArch64 instructions (v0.1)
@@ -154,16 +156,24 @@ Branches: `B`, `BL`, `B.cond`, `CBZ`, `CBNZ`, `TBZ`, `TBNZ`, `BR`, `BLR`, `RET`.
 Memory: `LDR`/`STR` (byte, halfword, word, doubleword, signed loads, unsigned
 offset, unscaled, pre/post-indexed, register offset), `LDR` literal, `LDP`/`STP`
 (offset, pre/post-indexed), `LDPSW`.
+Floating point (single `S` and double `D`): `FMOV` (register, GPR and FP),
+`FADD`, `FSUB`, `FMUL`, `FDIV`, `FMAX`, `FMIN`, `FMAXNM`, `FMINNM`, `FNMUL`,
+`FMADD`, `FMSUB`, `FNMADD`, `FNMSUB`, `FABS`, `FNEG`, `FSQRT`, `FRINTN`,
+`FRINTP`, `FRINTM`, `FRINTZ`, `FRINTA`, `FCMP`, `FCMPE`, `FCVT` (S<->D),
+`SCVTF`, `UCVTF`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`,
+`FCVTZS`/`ZU`, `FCVTAS`/`AU`, and scalar `LDR`/`STR` of `S`/`D` registers
+(unsigned offset, unscaled, pre-index and post-index).
 System: `NOP`, hints and memory barriers (as no-ops), `SVC` (logged),
 `MRS`/`MSR` for `TPIDR_EL0` (thread pointer).
 Atomics: `LDXR`, `LDAXR`, `STXR`, `STLXR`, `LDAR`, `STLR` (single-threaded
 emulation; `STXR` always reports success).
 
 Generated code is emitted as straight-line C++ with `goto` for internal
-branches, and `call_function` uses binary search over sorted tables.
+branches. Direct calls to known functions call them without the dispatch
+search. `call_function` uses binary search over sorted tables.
 
-Not supported yet: NEON/SIMD and floating point, CAS atomics, pointer
-authentication, other `MRS`/`MSR` system registers, and some system
+Not supported yet: NEON/SIMD vector instructions, CAS and LSE atomics,
+pointer authentication, other `MRS`/`MSR` system registers, and some system
 instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
@@ -172,12 +182,11 @@ They are decoded as unsupported, reported on stderr and skipped at runtime.
 v0.1 delivers the analysis toolkit and the recompiler core. A complete PC port
 of a commercial Android game also needs:
 
-1. **More of the ISA**: scalar floating point, NEON/SIMD, atomics (`LDXR`/`STXR`,
-   `LDAR`/`STLR`), pointer authentication and PAC-aware prologues.
-2. **Linkage and relocations**: PLT stubs now route to imported names and
-   built-in stubs. Still needed: general relocations, more `libc`/`liblog`,
-   `libOpenSLES`, JNI and Android framework functions (audio, input, files,
-   EGL/Vulkan).
+1. **More of the ISA**: NEON/SIMD vectors, more atomics (`CAS`, LSE), pointer
+   authentication and PAC-aware prologues.
+2. **Linkage and relocations**: PLT stubs and `R_AARCH64_RELATIVE` work. Still
+   needed: more relocation types, more `libc`/`liblog`, `libOpenSLES`, JNI and
+   Android framework functions (audio, input, files, EGL/Vulkan).
 3. **Android/JNI runtime layer**: provide `JNIEnv`, `JavaVM`, `ANativeActivity`
    and common `libc`/`pthread`/`dlopen` functions, plus an ELF loader for the
    remaining libraries of the APK.

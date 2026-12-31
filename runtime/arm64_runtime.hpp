@@ -2,6 +2,7 @@
 // MIT license.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -20,6 +21,7 @@ constexpr uint32_t FLAG_V = 1u << 28;
 
 struct Context {
     uint64_t x[31];
+    uint64_t v[32]; // FP/SIMD registers (low 64 bits)
     uint64_t sp = 0;
     uint32_t flags = 0;
     uint64_t pc = 0;
@@ -44,7 +46,10 @@ struct Context {
     bool builtin_imports = true;        // enable small libc stubs
     std::function<bool(Context&, const char*)> import_hook; // optional custom resolver
 
-    Context() { std::memset(x, 0, sizeof(x)); }
+    Context() {
+        std::memset(x, 0, sizeof(x));
+        std::memset(v, 0, sizeof(v));
+    }
     void call_import(uint64_t at, const char* name);
 
     inline uint8_t* page(uint64_t addr) {
@@ -245,6 +250,172 @@ inline void rset(Context* c, int n, uint64_t v, bool sp) {
     c->x[n] = v;
 }
 inline void set_pc(Context* c, uint64_t v) { c->pc = v; }
+
+// ------------------------------------------------------------ floating point
+inline float fp_f32(uint64_t bits) {
+    uint32_t u = (uint32_t)bits;
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+inline uint64_t fp_f32b(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return (uint64_t)u;
+}
+inline double fp_f64(uint64_t bits) {
+    double d;
+    std::memcpy(&d, &bits, 8);
+    return d;
+}
+inline uint64_t fp_f64b(double d) {
+    uint64_t u;
+    std::memcpy(&u, &d, 8);
+    return u;
+}
+inline uint64_t fp2_op(int op, uint64_t a, uint64_t b, int ftype) {
+    if (ftype == 0) {
+        float x = fp_f32(a), y = fp_f32(b), r = 0.0f;
+        switch (op) { // 0 fmul, 1 fdiv, 2 fadd, 3 fsub, 4 fmax, 5 fmin, 6 fmaxnm, 7 fminnm, 8 fnmul
+            case 0: r = x * y; break;
+            case 1: r = x / y; break;
+            case 2: r = x + y; break;
+            case 3: r = x - y; break;
+            case 4: r = (x > y) ? x : ((y > x) ? y : x); break;   // fmax
+            case 5: r = (x < y) ? x : ((y < x) ? y : x); break;   // fmin
+            case 6: r = std::fmax(x, y); break;                  // fmaxnm
+            case 7: r = std::fmin(x, y); break;                  // fminnm
+            default: r = -(x * y); break;                        // fnmul
+        }
+        return fp_f32b(r);
+    }
+    double x = fp_f64(a), y = fp_f64(b), r = 0.0;
+    switch (op) {
+        case 0: r = x * y; break;
+        case 1: r = x / y; break;
+        case 2: r = x + y; break;
+        case 3: r = x - y; break;
+        case 4: r = (x > y) ? x : ((y > x) ? y : x); break;
+        case 5: r = (x < y) ? x : ((y < x) ? y : x); break;
+        case 6: r = std::fmax(x, y); break;
+        case 7: r = std::fmin(x, y); break;
+        default: r = -(x * y); break;
+    }
+    return fp_f64b(r);
+}
+inline uint64_t fp3_op(int op, uint64_t a, uint64_t b, uint64_t c, int ftype) {
+    // op: 0 fmadd, 1 fmsub, 2 fnmadd, 3 fnmsub
+    if (ftype == 0) {
+        float x = fp_f32(a), y = fp_f32(b), z = fp_f32(c), r;
+        switch (op) {
+            case 0: r = z + x * y; break;
+            case 1: r = z - x * y; break;
+            case 2: r = -(z + x * y); break;
+            default: r = x * y - z; break;
+        }
+        return fp_f32b(r);
+    }
+    double x = fp_f64(a), y = fp_f64(b), z = fp_f64(c), r;
+    switch (op) {
+        case 0: r = z + x * y; break;
+        case 1: r = z - x * y; break;
+        case 2: r = -(z + x * y); break;
+        default: r = x * y - z; break;
+    }
+    return fp_f64b(r);
+}
+inline uint64_t fp1_op(int op, uint64_t a, int ftype) {
+    if (ftype == 0) {
+        uint32_t bits = (uint32_t)a;
+        float x = fp_f32(a);
+        switch (op) {
+            case 0: break;                                             // fmov
+            case 1: bits &= 0x7FFFFFFFu; break;                        // fabs
+            case 2: bits ^= 0x80000000u; break;                        // fneg
+            case 3: bits = (uint32_t)fp_f32b(std::sqrt(x)); break;
+            case 8: bits = (uint32_t)fp_f32b(std::nearbyint(x)); break; // frintn
+            case 9: bits = (uint32_t)fp_f32b(std::ceil(x)); break;      // frintp
+            case 10: bits = (uint32_t)fp_f32b(std::floor(x)); break;    // frintm
+            case 11: bits = (uint32_t)fp_f32b(std::trunc(x)); break;    // frintz
+            case 12: bits = (uint32_t)fp_f32b(std::round(x)); break;    // frinta
+            default: break;
+        }
+        return (uint64_t)bits;
+    }
+    uint64_t bits = a;
+    double x = fp_f64(a);
+    switch (op) {
+        case 0: break;
+        case 1: bits &= 0x7FFFFFFFFFFFFFFFULL; break;
+        case 2: bits ^= 0x8000000000000000ULL; break;
+        case 3: bits = fp_f64b(std::sqrt(x)); break;
+        case 8: bits = fp_f64b(std::nearbyint(x)); break;
+        case 9: bits = fp_f64b(std::ceil(x)); break;
+        case 10: bits = fp_f64b(std::floor(x)); break;
+        case 11: bits = fp_f64b(std::trunc(x)); break;
+        case 12: bits = fp_f64b(std::round(x)); break;
+        default: break;
+    }
+    return bits;
+}
+// Returns the NZCV bits for FCMP: unordered = C,V; equal = Z,C; less = N; greater = C.
+inline uint32_t fp_cmp_flags(uint64_t a, uint64_t b, int ftype) {
+    bool nan, eq, lt;
+    if (ftype == 0) {
+        float x = fp_f32(a), y = fp_f32(b);
+        nan = std::isnan(x) || std::isnan(y);
+        eq = (x == y);
+        lt = (x < y);
+    } else {
+        double x = fp_f64(a), y = fp_f64(b);
+        nan = std::isnan(x) || std::isnan(y);
+        eq = (x == y);
+        lt = (x < y);
+    }
+    if (nan) return FLAG_C | FLAG_V;
+    if (eq) return FLAG_Z | FLAG_C;
+    if (lt) return FLAG_N;
+    return FLAG_C;
+}
+// Conversion between FP and integer. opcode: 0 signed round, 1 unsigned round,
+// 2 scvtf, 3 ucvtf, 4 fcvtas, 5 fcvtau, 6/7 fmov. rmode: 0 nearest, 1 ceil,
+// 2 floor, 3 zero.
+inline uint64_t fp_int_op(int opcode, int rmode, uint64_t a, int sf, int ftype) {
+    if (opcode == 6 || opcode == 7) return sf ? a : (a & 0xFFFFFFFFULL);
+    if (opcode == 2 || opcode == 3) {
+        double val;
+        if (opcode == 2) val = sf ? (double)(int64_t)a : (double)(int32_t)(uint32_t)a;
+        else val = sf ? (double)a : (double)(uint32_t)a;
+        return (ftype == 0) ? fp_f32b((float)val) : fp_f64b(val);
+    }
+    bool is_signed = (opcode == 0 || opcode == 4);
+    double v = (ftype == 0) ? (double)fp_f32(a) : fp_f64(a);
+    double r;
+    if (opcode == 4 || opcode == 5) r = std::round(v);
+    else if (rmode == 1) r = std::ceil(v);
+    else if (rmode == 2) r = std::floor(v);
+    else if (rmode == 3) r = std::trunc(v);
+    else r = std::nearbyint(v);
+    if (is_signed) {
+        if (sf) {
+            if (std::isnan(r)) return 0x8000000000000000ULL;
+            if (r >= 9223372036854775808.0) return 0x7FFFFFFFFFFFFFFFULL;
+            if (r < -9223372036854775808.0) return 0x8000000000000000ULL;
+            return (uint64_t)(int64_t)r;
+        }
+        if (std::isnan(r)) return (uint64_t)(uint32_t)0x80000000u;
+        if (r >= 2147483648.0) return 0x7FFFFFFFULL;
+        if (r <= -2147483648.0) return (uint64_t)(uint32_t)0x80000000u;
+        return (uint64_t)(uint32_t)(int32_t)r;
+    }
+    if (std::isnan(r) || r <= 0.0) return 0ULL;
+    if (sf) {
+        if (r >= 18446744073709551616.0) return 0xFFFFFFFFFFFFFFFFULL;
+        return (uint64_t)r;
+    }
+    if (r >= 4294967296.0) return 0xFFFFFFFFULL;
+    return (uint64_t)(uint32_t)r;
+}
 
 inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }
 inline uint64_t trunc_sf(uint64_t v, int sf) { return sf ? v : (v & 0xFFFFFFFFULL); }

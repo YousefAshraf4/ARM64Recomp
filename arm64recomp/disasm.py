@@ -12,6 +12,10 @@ def _mem_base(n: int) -> str:
     return "sp" if n == 31 else f"x{n}"
 
 
+def _fpr(n: int, ftype: int) -> str:
+    return f"{'d' if ftype else 's'}{n}"
+
+
 def disasm(ins: Insn) -> str:
     k = ins.kind
     if k == "unsupported" or k == "nop" and ins.name == "fence":
@@ -67,6 +71,37 @@ def disasm(ins: Insn) -> str:
         return f"{k} {gpr(ins.rn, 1)}"
     if k == "ret":
         return "ret" if ins.rn == 30 else f"ret {gpr(ins.rn, 1)}"
+
+    if k == "fp2":
+        r = _fpr(ins.rd, ins.ftype)
+        return f"{ins.name} {r}, {_fpr(ins.rn, ins.ftype)}, {_fpr(ins.rm, ins.ftype)}"
+
+    if k == "fp3":
+        return (f"{ins.name} {_fpr(ins.rd, ins.ftype)}, {_fpr(ins.rn, ins.ftype)}, "
+                f"{_fpr(ins.rm, ins.ftype)}, {_fpr(ins.ra, ins.ftype)}")
+
+    if k == "fp1":
+        return f"{ins.name} {_fpr(ins.rd, ins.ftype)}, {_fpr(ins.rn, ins.ftype)}"
+
+    if k == "fcvt":
+        if ins.option == 0:
+            return f"fcvt {_fpr(ins.rd, 1)}, {_fpr(ins.rn, 0)}"
+        return f"fcvt {_fpr(ins.rd, 0)}, {_fpr(ins.rn, 1)}"
+
+    if k == "fcmp":
+        if ins.option:
+            return f"{ins.name} {_fpr(ins.rn, ins.ftype)}, #0.0"
+        return f"{ins.name} {_fpr(ins.rn, ins.ftype)}, {_fpr(ins.rm, ins.ftype)}"
+
+    if k == "fpcvt":
+        if ins.option in (2, 3):  # int -> fp
+            return f"{ins.name} {_fpr(ins.rd, ins.ftype)}, {gpr(ins.rn, ins.sf)}"
+        if ins.option == 7:  # fmov fp <- gpr
+            return f"fmov {_fpr(ins.rd, ins.ftype)}, {gpr(ins.rn, ins.sf)}"
+        return f"{ins.name} {gpr(ins.rd, ins.sf)}, {_fpr(ins.rn, ins.ftype)}"
+
+    if k in ("fpld", "fpst"):
+        return f"{ins.name} {_fpr(ins.rd, ins.ftype)}, {_addr(ins)}"
 
     if k == "mrs_tpidr":
         return f"mrs {gpr(ins.rd, 1)}, tpidr_el0"
@@ -156,9 +191,9 @@ def _addr(ins: Insn) -> str:
         if ins.shift_amt:
             s += f" #{ins.shift_amt}"
         return s + "]"
-    if ins.kind in ("ldst_post", "ldp", "stp") and ins.wback == 2:
+    if ins.kind in ("ldst_post", "ldp", "stp", "fpld", "fpst") and ins.wback == 2:
         return f"[{base}], {_imm(ins.imm)}"
-    if ins.kind in ("ldst_pre", "ldp", "stp") and ins.wback == 1:
+    if ins.kind in ("ldst_pre", "ldp", "stp", "fpld", "fpst") and ins.wback == 1:
         return f"[{base}, {_imm(ins.imm)}]!"
     if ins.imm == 0:
         return f"[{base}]"

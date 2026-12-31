@@ -77,6 +77,8 @@ class Elf64:
     init_array: list[int] = field(default_factory=list)
     fini_array: list[int] = field(default_factory=list)
     plt_imports: dict[int, str] = field(default_factory=dict)
+    got_imports: dict[int, str] = field(default_factory=dict)
+    relocs: list[tuple[int, int, int, int]] = field(default_factory=list)
     eh_frames: list[tuple[int, int]] = field(default_factory=list)
 
     @classmethod
@@ -141,6 +143,7 @@ class Elf64:
         self._parse_symbols(SHT_DYNSYM, self.dynsyms)
         self._parse_symbols(SHT_SYMTAB, self.symbols)
         self._parse_dynamic()
+        self._parse_relocs()
         self._parse_plt()
         self._parse_eh_frame()
         return self
@@ -221,6 +224,7 @@ class Elf64:
                 got_to_name[r_offset] = self.dynsyms[sym_idx].name
         if not got_to_name:
             return
+        self.got_imports = dict(got_to_name)
         for sec in self.sections:
             if not sec.name.startswith(".plt"):
                 continue
@@ -247,6 +251,15 @@ class Elf64:
                 name = got_to_name.get(got)
                 if name:
                     self.plt_imports[sec.addr + off] = name
+
+    def _parse_relocs(self) -> None:
+        """Collect RELA entries as (offset, type, symbol index, addend)."""
+        for sec in self.sections:
+            if sec.type != 4 or not sec.entsize:
+                continue
+            for off in range(0, len(sec.data) - 23, sec.entsize):
+                r_offset, r_info, r_addend = struct.unpack_from("<QQq", sec.data, off)
+                self.relocs.append((r_offset, r_info & 0xFFFFFFFF, r_info >> 32, r_addend))
 
     def _parse_eh_frame(self) -> None:
         """Collect function ranges from .eh_frame (DWARF unwind tables)."""

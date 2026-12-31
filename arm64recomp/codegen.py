@@ -9,6 +9,11 @@ VERSION = "0.1.0"
 LOGIC_OP = {"and": 0, "bic": 1, "orr": 2, "orn": 3, "eor": 4, "eon": 5, "ands": 6, "bics": 7}
 CSEL_OP = {"csel": 0, "csinc": 1, "csinv": 2, "csneg": 3}
 SHIFT_OP = {"lslv": 0, "lsrv": 1, "asrv": 2, "rorv": 3}
+FP2_OP = {"fmul": 0, "fdiv": 1, "fadd": 2, "fsub": 3, "fmax": 4, "fmin": 5,
+         "fmaxnm": 6, "fminnm": 7, "fnmul": 8}
+FP1_OP = {"fmov": 0, "fabs": 1, "fneg": 2, "fsqrt": 3, "frintn": 8, "frintp": 9,
+         "frintm": 10, "frintz": 11, "frinta": 12}
+FP3_OP = {"fmadd": 0, "fmsub": 1, "fnmadd": 2, "fnmsub": 3}
 
 
 def hx(v: int) -> str:
@@ -51,7 +56,8 @@ def emit_load_value(ins: Insn, size: int, signed: bool, sf: int, addr: str, dest
     out.append(rs(dest_expr if False else ins.rd, "v"))
 
 
-def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
+def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
+              known_funcs: set[int] | None = None) -> None:
     k = ins.kind
     w = ins.word
     at = hx(ins.addr)
@@ -128,23 +134,28 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
     def target_label(addr: int) -> str:
         return f"L_{addr:X}"
 
+    def call_stmt(target: int) -> str:
+        if known_funcs and target in known_funcs:
+            return f"{fn_label(target)}(c, {hx(target)});"
+        return f"call_function(c, {hx(target)});"
+
     if k == "b":
         if ins.target in fn.insns:
             out.append(f"goto {target_label(ins.target)};")
         else:
-            out.append(f"call_function(c, {hx(ins.target)});")
+            out.append(call_stmt(ins.target))
             out.append("return;")
         return
     if k == "bl":
         out.append(rs(30, hx(next_pc)))
-        out.append(f"call_function(c, {hx(ins.target)});")
+        out.append(call_stmt(ins.target))
         go(next_pc)
         return
     if k == "bcond":
         cond = ins.cond
         internal = ins.target in fn.insns
         taken = f"goto {target_label(ins.target)};" if internal else \
-                f"{{ call_function(c, {hx(ins.target)}); return; }}"
+                f"{{ {call_stmt(ins.target)} return; }}"
         if cond >= 14:
             out.append(taken)
         else:
@@ -157,7 +168,7 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
             val = f"(uint32_t){val}"
         cmp = "==" if k == "cbz" else "!="
         taken = f"goto {target_label(ins.target)};" if ins.target in fn.insns else \
-                f"{{ call_function(c, {hx(ins.target)}); return; }}"
+                f"{{ {call_stmt(ins.target)} return; }}"
         out.append(f"if ({val} {cmp} 0) {taken}")
         go(next_pc)
         return
@@ -165,7 +176,7 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
         val = f"(({rg(ins.rd)} >> {ins.imm}) & 1ULL)"
         cmp = "== 0" if k == "tbz" else "!= 0"
         taken = f"goto {target_label(ins.target)};" if ins.target in fn.insns else \
-                f"{{ call_function(c, {hx(ins.target)}); return; }}"
+                f"{{ {call_stmt(ins.target)} return; }}"
         out.append(f"if ({val} {cmp}) {taken}")
         go(next_pc)
         return
@@ -282,6 +293,67 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
         go(next_pc)
         return
 
+    # ---- floating point ---------------------------------------------------
+    if k == "fp2":
+        out.append(f"c->v[{ins.rd}] = a64::fp2_op({FP2_OP[ins.name]}, c->v[{ins.rn}], "
+                   f"c->v[{ins.rm}], {ins.ftype});")
+        go(next_pc)
+        return
+    if k == "fp3":
+        out.append(f"c->v[{ins.rd}] = a64::fp3_op({FP3_OP[ins.name]}, c->v[{ins.rn}], "
+                   f"c->v[{ins.rm}], c->v[{ins.ra}], {ins.ftype});")
+        go(next_pc)
+        return
+    if k == "fp1":
+        out.append(f"c->v[{ins.rd}] = a64::fp1_op({FP1_OP[ins.name]}, c->v[{ins.rn}], {ins.ftype});")
+        go(next_pc)
+        return
+    if k == "fcvt":
+        if ins.option == 0:  # S -> D
+            out.append(f"c->v[{ins.rd}] = a64::fp_f64b((double)a64::fp_f32(c->v[{ins.rn}]));")
+        else:                # D -> S
+            out.append(f"c->v[{ins.rd}] = a64::fp_f32b((float)a64::fp_f64(c->v[{ins.rn}]));")
+        go(next_pc)
+        return
+    if k == "fcmp":
+        rhs = "0ULL" if ins.option else f"c->v[{ins.rm}]"
+        out.append(f"c->flags = a64::fp_cmp_flags(c->v[{ins.rn}], {rhs}, {ins.ftype});")
+        go(next_pc)
+        return
+    if k == "fpcvt":
+        if ins.option in (2, 3):  # int -> fp
+            out.append(f"uint64_t a = a64::trunc_sf(a64::rget(c, {ins.rn}, false), {ins.sf});")
+            out.append(f"c->v[{ins.rd}] = a64::fp_int_op({ins.option}, {ins.shift_type}, a, "
+                       f"{ins.sf}, {ins.ftype});")
+        elif ins.option == 7:  # fmov fp <- gpr
+            out.append(f"c->v[{ins.rd}] = a64::trunc_sf(a64::rget(c, {ins.rn}, false), {ins.sf});")
+        elif ins.option == 6:  # fmov gpr <- fp
+            out.append(f"uint64_t r = a64::trunc_sf(c->v[{ins.rn}], {ins.sf});")
+            out.append(rs(ins.rd, "r"))
+        else:  # fp -> int
+            out.append(f"uint64_t r = a64::fp_int_op({ins.option}, {ins.shift_type}, "
+                       f"c->v[{ins.rn}], {ins.sf}, {ins.ftype});")
+            out.append(rs(ins.rd, "r"))
+        go(next_pc)
+        return
+    if k in ("fpld", "fpst"):
+        if ins.wback == 2:
+            out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true);")
+            out.append(f"uint64_t newbase = addr + (int64_t)({ins.imm});")
+        elif ins.wback == 1:
+            out.append(f"uint64_t newbase = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
+            out.append("uint64_t addr = newbase;")
+        else:
+            out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
+        if k == "fpst":
+            out.append(f"c->write(addr, c->v[{ins.rd}], {ins.size});")
+        else:
+            out.append(f"c->v[{ins.rd}] = c->read(addr, {ins.size});")
+        if ins.wback:
+            out.append(f"a64::rset(c, {ins.rn}, newbase, true);")
+        go(next_pc)
+        return
+
     # ---- thread pointer and atomics ---------------------------------------
     if k == "mrs_tpidr":
         out.append(rs(ins.rd, "c->tpidr"))
@@ -364,7 +436,7 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
     unsupported()
 
 
-def emit_function(fn: Function) -> str:
+def emit_function(fn: Function, known_funcs: set[int] | None = None) -> str:
     """Emit one function as straight-line C++ with goto for internal branches."""
     lines: list[str] = []
     label = fn_label(fn.start)
@@ -394,7 +466,7 @@ def emit_function(fn: Function) -> str:
             lines.append(f"L_{addr:X}:")
         lines.append("    {")
         body: list[str] = []
-        emit_insn(fn, ins, addr + 4, body)
+        emit_insn(fn, ins, addr + 4, body, known_funcs)
         for stmt in body:
             lines.append("        " + stmt)
         lines.append("    }")
@@ -451,13 +523,14 @@ def generate(analysis: Analysis, embed_image: bool = True, image_limit: int = 8 
         lines.append("static const ImageSegment kImage[] = { { 0, nullptr, 0 } };")
         lines.append("")
 
+    known_funcs = set(analysis.functions)
     for fn in funcs:
         unsup = fn.unsupported()
         if unsup:
             names = sorted({i.name for i in unsup})
             warnings.append(f"{fn.name or hex(fn.start)}: {len(unsup)} unsupported instruction(s): "
                             + ", ".join(names[:8]))
-        lines.append(emit_function(fn))
+        lines.append(emit_function(fn, known_funcs))
 
     lines.append("struct FunctionEntry { uint64_t lo; uint64_t hi; uint64_t entry; "
                  "void (*fn)(a64::Context*, uint64_t); };")
@@ -479,9 +552,37 @@ def generate(analysis: Analysis, embed_image: bool = True, image_limit: int = 8 
     else:
         lines.append("static const ImportEntry kImports[] = { { 0, nullptr } };")
     lines.append("")
+    rel = [r for r in elf.relocs if r[1] == 1027]  # R_AARCH64_RELATIVE
+    lines.append("struct RelocEntry { uint64_t addr; uint64_t value; };")
+    lines.append("static const size_t kRelativeRelocCount = " + str(len(rel)) + ";")
+    if rel:
+        lines.append("static const RelocEntry kRelativeRelocs[] = {")
+        for off, _t, _sym, addend in rel:
+            lines.append(f"    {{ {hx(off)}, {hx(addend & 0xFFFFFFFFFFFFFFFF)} }},")
+        lines.append("};")
+    else:
+        lines.append("static const RelocEntry kRelativeRelocs[] = { { 0, 0 } };")
+    name_to_stub = {name: addr for addr, name in elf.plt_imports.items()}
+    got = [(g, name_to_stub[n]) for g, n in sorted(elf.got_imports.items()) if n in name_to_stub]
+    lines.append("struct GotImportEntry { uint64_t got; uint64_t stub; };")
+    lines.append("static const size_t kGotImportCount = " + str(len(got)) + ";")
+    if got:
+        lines.append("static const GotImportEntry kGotImports[] = {")
+        for got_addr, stub_addr in got:
+            lines.append(f"    {{ {hx(got_addr)}, {hx(stub_addr)} }},")
+        lines.append("};")
+    else:
+        lines.append("static const GotImportEntry kGotImports[] = { { 0, 0 } };")
+    lines.append("")
     lines.append("void load_image(a64::Context* c) {")
     lines.append("    for (const auto& seg : kImage) {")
     lines.append("        if (seg.data && seg.size) c->map_range(seg.addr, seg.data, seg.size);")
+    lines.append("    }")
+    lines.append("    for (size_t i = 0; i < kRelativeRelocCount; ++i) {")
+    lines.append("        c->write(kRelativeRelocs[i].addr, kRelativeRelocs[i].value, 8);")
+    lines.append("    }")
+    lines.append("    for (size_t i = 0; i < kGotImportCount; ++i) {")
+    lines.append("        c->write(kGotImports[i].got, kGotImports[i].stub, 8);")
     lines.append("    }")
     lines.append("}")
     lines.append("")

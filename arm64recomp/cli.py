@@ -153,6 +153,8 @@ def cmd_libinfo(args) -> int:
     exports = [s for s in elf.func_symbols() if s.name]
     print(f"Functions: {len(exports)} named symbols")
     print(f"Imports:   {len(elf.imports())}")
+    print(f"PLT stubs: {len(elf.plt_imports)}")
+    print(f"Relocs:    {len(elf.relocs)}")
     print("Segments:")
     for seg in elf.segments:
         kind = "R-X" if seg.executable else "RW-"
@@ -197,6 +199,41 @@ def cmd_disasm(args) -> int:
         return 0
     print("Give --func <name|address> or --start <address> [--count N].", file=sys.stderr)
     return 1
+
+
+def cmd_strings(args) -> int:
+    data = Path(args.file).read_bytes()
+    segs: list[tuple[int, int, int]] = []
+    try:
+        elf = Elf64.from_bytes(data, args.file)
+        segs = [(s.offset, s.offset + s.filesz, s.vaddr) for s in elf.segments if s.filesz]
+    except ElfError:
+        pass
+
+    def addr_of(off: int) -> int:
+        for lo, hi, va in segs:
+            if lo <= off < hi:
+                return va + (off - lo)
+        return off
+
+    minlen = max(1, args.min)
+    grep = args.grep.lower() if args.grep else None
+    count = 0
+    i = 0
+    n = len(data)
+    while i < n:
+        start = i
+        while i < n and 0x20 <= data[i] <= 0x7E:
+            i += 1
+        if i - start >= minlen:
+            text = data[start:i].decode("ascii")
+            if grep is None or grep in text.lower():
+                print(f"0x{addr_of(start):08X}  {text}")
+                count += 1
+                if args.limit and count >= args.limit:
+                    break
+        i += 1
+    return 0
 
 
 def cmd_functions(args) -> int:
@@ -282,6 +319,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="disassemble Dalvik bytecode of methods that match TEXT (all when empty)")
     sp.add_argument("-v", "--verbose", action="store_true", help="show every class")
     sp.set_defaults(handler=cmd_dex)
+
+    sp = sub.add_parser("strings", help="extract printable strings from a library or other file")
+    sp.add_argument("file")
+    sp.add_argument("-n", "--min", type=int, default=4, help="minimum string length (default 4)")
+    sp.add_argument("--grep", help="show only strings that contain TEXT (case-insensitive)")
+    sp.add_argument("--limit", type=int, default=0, help="stop after N strings (0 = all)")
+    sp.set_defaults(handler=cmd_strings)
 
     sp = sub.add_parser("libinfo", help="show ELF info for a native library")
     sp.add_argument("so")

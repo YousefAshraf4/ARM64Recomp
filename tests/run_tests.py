@@ -294,10 +294,10 @@ def build_libso() -> bytes:
     # hidden: w0 = w0 + w1 (no symbol; found only via .eh_frame)
     put(0x1080, add_w_reg(0, 0, 1))
     put(0x1084, RET)
-    # PLT stub at 0x10A0: adrp x16, page 0x1000; ldr x17, [x16, #0x100]; add x16, x16, #0x100; br x17
+    # PLT stub at 0x10A0: adrp x16, page 0x1000; ldr x17, [x16, #0x200]; add x16, x16, #0x200; br x17
     put(0x10A0, 0x90000010)
-    put(0x10A4, 0xF9408211)
-    put(0x10A8, 0x91008210)
+    put(0x10A4, 0xF9410211)
+    put(0x10A8, 0x91080210)
     put(0x10AC, 0xD61F0220)
     # tpidr_copy: msr tpidr_el0, x0 ; mrs x1, tpidr_el0 ; ret
     put(0x10C0, 0xD51BD040)
@@ -311,6 +311,32 @@ def build_libso() -> bytes:
     # atomics_st: stxr w3, w0, [x1] ; ret
     put(0x10E0, 0x88037C20)
     put(0x10E4, RET)
+    # fp_fadd_s at 0x10F0: fmov s0, w0 ; fmov s1, w1 ; fadd s0, s0, s1 ; fsqrt s0, s0 ; fmov w0, s0 ; ret
+    put(0x10F0, 0x1E270000)
+    put(0x10F4, 0x1E270021)
+    put(0x10F8, 0x1E212800)
+    put(0x10FC, 0x1E21C000)
+    put(0x1100, 0x1E260000)
+    put(0x1104, RET)
+    # fp_conv_d at 0x1110: scvtf d0, w0 ; fadd d0, d0, d0 ; fcvtzs w0, d0 ; ret
+    put(0x1110, 0x1E620000)
+    put(0x1114, 0x1E602800)
+    put(0x1118, 0x1E780000)
+    put(0x111C, RET)
+    # fp_mem at 0x1120: ldr s0, [x0] ; str s0, [x1] ; ret
+    put(0x1120, 0xBD400000)
+    put(0x1124, 0xBD000020)
+    put(0x1128, RET)
+    # fp_cmp at 0x1130: fcmp s0, s1 ; b.ne 0x1140 ; movz w0, #1 ; ret ; movz w0, #0 ; ret
+    put(0x1130, 0x1E212000)
+    put(0x1134, 0x54000061)
+    put(0x1138, 0x52800020)
+    put(0x113C, RET)
+    put(0x1140, 0x52800000)
+    put(0x1144, RET)
+    # fma_s at 0x1150: fmadd s0, s0, s1, s2 ; ret
+    put(0x1150, 0x1F010800)
+    put(0x1154, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -340,6 +366,11 @@ def build_libso() -> bytes:
     i_tpidr = dstr("tpidr_copy")
     i_atom_ld = dstr("atomics_ld")
     i_atom_st = dstr("atomics_st")
+    i_fp_add = dstr("fp_fadd_s")
+    i_fp_conv = dstr("fp_conv_d")
+    i_fp_mem = dstr("fp_mem")
+    i_fp_cmp = dstr("fp_cmp")
+    i_fma = dstr("fma_s")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -355,11 +386,18 @@ def build_libso() -> bytes:
     dynsym += sym(i_tpidr, 0x12, 1, 0x10C0, 12)
     dynsym += sym(i_atom_ld, 0x12, 1, 0x10D0, 16)
     dynsym += sym(i_atom_st, 0x12, 1, 0x10E0, 8)
+    dynsym += sym(i_fp_add, 0x12, 1, 0x10F0, 24)
+    dynsym += sym(i_fp_conv, 0x12, 1, 0x1110, 16)
+    dynsym += sym(i_fp_mem, 0x12, 1, 0x1120, 12)
+    dynsym += sym(i_fp_cmp, 0x12, 1, 0x1130, 24)
+    dynsym += sym(i_fma, 0x12, 1, 0x1150, 8)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
-    # .rela.plt: puts GOT entry at 0x1100 (symbol 1, R_AARCH64_JUMP_SLOT)
-    rela = struct.pack("<QQq", 0x1100, (1 << 32) | 1026, 0)
+    # .rela.plt: puts GOT entry at 0x1200 (symbol 1, R_AARCH64_JUMP_SLOT)
+    rela = struct.pack("<QQq", 0x1200, (1 << 32) | 1026, 0)
+    # .rela.dyn: one R_AARCH64_RELATIVE pointer at 0x1208 -> hidden function 0x1080
+    rela_dyn = struct.pack("<QQq", 0x1208, 1027, 0x1080)
     # .eh_frame: one CIE and one FDE for the hidden function at 0x1080 (8 bytes)
     cie_body = _u32(0) + bytes([1]) + b"\x00" + bytes([1, 0, 30])
     fde_body = _u32(17) + struct.pack("<QQ", 0x1080, 8)
@@ -377,6 +415,7 @@ def build_libso() -> bytes:
     n_dynsym = sstr(".dynsym")
     n_dynamic = sstr(".dynamic")
     n_rela = sstr(".rela.plt")
+    n_rela_dyn = sstr(".rela.dyn")
     n_plt = sstr(".plt")
     n_eh = sstr(".eh_frame")
     n_shstrtab = sstr(".shstrtab")
@@ -393,6 +432,8 @@ def build_libso() -> bytes:
     dynamic_off = off; off += len(dynamic)
     off = align(off, 8)
     rela_off = off; off += len(rela)
+    off = align(off, 8)
+    rela_dyn_off = off; off += len(rela_dyn)
     off = align(off, 4)
     eh_off = off; off += len(eh)
     shstr_off = off; off += len(shstr)
@@ -401,12 +442,12 @@ def build_libso() -> bytes:
     text_off = off
     end_text = text_off + len(text)
     shoff = align(end_text, 8)
-    total = shoff + 9 * 64
+    total = shoff + 10 * 64
 
     out = bytearray(total)
     # ELF header
     header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + b"\x00" * 9,
-                         3, 183, 1, 0, 64, shoff, 0, 64, 56, 1, 64, 9, 8)
+                         3, 183, 1, 0, 64, shoff, 0, 64, 56, 1, 64, 10, 9)
     out[:64] = header
     # Program header: one RWX PT_LOAD covering file up to end of text
     phdr = struct.pack("<IIQQQQQQ", 1, 7, 0, 0, 0, end_text, end_text + 0x1000, 0x1000)
@@ -415,6 +456,7 @@ def build_libso() -> bytes:
     out[dynsym_off:dynsym_off + len(dynsym)] = dynsym
     out[dynamic_off:dynamic_off + len(dynamic)] = dynamic
     out[rela_off:rela_off + len(rela)] = rela
+    out[rela_dyn_off:rela_dyn_off + len(rela_dyn)] = rela_dyn
     out[eh_off:eh_off + len(eh)] = eh
     out[shstr_off:shstr_off + len(shstr)] = bytes(shstr)
     out[text_off:text_off + len(text)] = text
@@ -431,6 +473,7 @@ def build_libso() -> bytes:
         sh(n_dynsym, 11, 2, dynsym_off, dynsym_off, len(dynsym), 2, 1, 8, 24),
         sh(n_dynamic, 6, 3, dynamic_off, dynamic_off, len(dynamic), 2, 0, 8, 16),
         sh(n_rela, 4, 0x42, rela_off, rela_off, len(rela), 3, 1, 8, 24),
+        sh(n_rela_dyn, 4, 0x42, rela_dyn_off, rela_dyn_off, len(rela_dyn), 3, 0, 8, 24),
         sh(n_plt, 1, 6, 0x10A0, text_off + 0xA0, 16, 0, 0, 4),
         sh(n_eh, 1, 2, eh_off, eh_off, len(eh), 0, 0, 8),
         sh(n_shstrtab, 3, 0, 0, shstr_off, len(shstr)),
@@ -573,6 +616,71 @@ int main() {
         CHECK((uint32_t)c.read(0x61000, 4) == 0x55667788u);
         CHECK(c.unsupported == 0);
     }
+    {
+        // single precision: fadd + fsqrt (9 + 16 = 25, sqrt = 5)
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        float a = 9.0f, b = 16.0f;
+        uint32_t ab, bb;
+        std::memcpy(&ab, &a, 4);
+        std::memcpy(&bb, &b, 4);
+        c.x[0] = ab; c.x[1] = bb;
+        arm64recomp::call_function(&c, 0x10F0);
+        uint32_t ob = (uint32_t)c.x[0];
+        float out;
+        std::memcpy(&out, &ob, 4);
+        CHECK(out == 5.0f);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // scvtf d0, w0 ; fadd d0, d0, d0 ; fcvtzs w0, d0
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 21;
+        arm64recomp::call_function(&c, 0x1110);
+        CHECK((uint32_t)c.x[0] == 42u);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // ldr s0, [x0] ; str s0, [x1]
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.write(0x62000, 0x3F800000ULL, 4);
+        c.x[0] = 0x62000; c.x[1] = 0x62010;
+        arm64recomp::call_function(&c, 0x1120);
+        CHECK((uint32_t)c.read(0x62010, 4) == 0x3F800000u);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // fcmp equal and not equal
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.v[0] = 0x3F800000u; c.v[1] = 0x3F800000u;
+        arm64recomp::call_function(&c, 0x1130);
+        CHECK((uint32_t)c.x[0] == 1u);
+        c.v[0] = 0x3F800000u; c.v[1] = 0x40000000u;
+        arm64recomp::call_function(&c, 0x1130);
+        CHECK((uint32_t)c.x[0] == 0u);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // fmadd s0, s0, s1, s2: 1 + 3 * 4 = 13
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.v[0] = 0x40400000u; // 3.0f
+        c.v[1] = 0x40800000u; // 4.0f
+        c.v[2] = 0x3F800000u; // 1.0f
+        arm64recomp::call_function(&c, 0x1150);
+        CHECK((uint32_t)c.v[0] == 0x41500000u);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // relocations and GOT import wiring applied by load_image
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        CHECK(c.read(0x1208, 8) == 0x1080ULL);
+        CHECK(c.read(0x1200, 8) == 0x10A0ULL);
+    }
     if (failures == 0) std::printf("HARNESS OK\n");
     return failures ? 1 : 0;
 }
@@ -664,17 +772,33 @@ def main() -> int:
     assert "stxr w3, w0, [x1]" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "tpidr_copy")
     assert "msr tpidr_el0, x0" in r.stdout and "mrs x1, tpidr_el0" in r.stdout, r.stdout
-    print("PASS disasm")
+    r = cli("disasm", str(so_path), "--func", "fp_fadd_s")
+    for line in ["fmov s0, w0", "fadd s0, s0, s1", "fsqrt s0, s0", "fmov w0, s0"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "fp_conv_d")
+    for line in ["scvtf d0, w0", "fadd d0, d0, d0", "fcvtzs w0, d0"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "fp_mem")
+    assert "ldr s0, [x0]" in r.stdout and "str s0, [x1]" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "fp_cmp")
+    assert "fcmp s0, s1" in r.stdout and "b.ne 0x1140" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "fma_s")
+    assert "fmadd s0, s0, s1, s2" in r.stdout, r.stdout
+    r = cli("strings", str(so_path), "--grep", "libdemo")
+    assert "libdemo.so" in r.stdout and "0x" in r.stdout, r.stdout
+    print("PASS disasm + strings")
 
     gen_dir = tmp / "gen"
     gen_dir.mkdir()
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 9 functions" in r.stdout, r.stdout
+    assert "Recompiled 14 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
+    assert "fn_0000000000001000(c, 0x1000ULL);" in gen_text, "direct call for known targets"
+    assert "kRelativeRelocCount = 1;" in gen_text and "kGotImportCount = 1;" in gen_text, gen_text[:4000]
     (gen_dir / "main.cpp").write_text(HARNESS)
     exe = gen_dir / ("test.exe" if os.name == "nt" else "test")
     cc = find_compiler()

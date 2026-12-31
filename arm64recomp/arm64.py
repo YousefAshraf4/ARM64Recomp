@@ -34,6 +34,7 @@ class Insn:
     wback: int = 0         # 0 none, 1 pre-index, 2 post-index
     target: int = -1       # absolute branch target
     ram: int = 0           # bits [4:0] for W register result (32-bit)
+    ftype: int = 0         # 0 = single (S), 1 = double (D)
     supported: bool = True
     text: str = ""
 
@@ -330,6 +331,134 @@ def parse_insn(word: int, addr: int) -> Insn:
         if opc == 2:
             i.sf = 1; i.size = 4; i.signed = True; return done("ldr_lit", "ldrsw")
         return done("unsupported", "prfm", False)
+
+    # ---- Floating point: fused multiply-add (3 source) --------------------
+    if (word & 0xFF000000) == 0x1F000000:
+        ftype = (word >> 22) & 3
+        if ftype > 1:
+            return done("unsupported", ".inst", False)
+        o1 = (word >> 21) & 1
+        o0 = (word >> 15) & 1
+        fp3_names = ["fmadd", "fmsub", "fnmadd", "fnmsub"]
+        i.ftype = ftype
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.ra = (word >> 10) & 31
+        i.rm = (word >> 16) & 31
+        return done("fp3", fp3_names[(o1 << 1) | o0])
+
+    # ---- Floating point: scalar data processing (2 source) ---------------
+    if (word & 0xFF200C00) == 0x1E200800:
+        ftype = (word >> 22) & 3
+        opcode = (word >> 12) & 0xF
+        fp_names = {0: "fmul", 1: "fdiv", 2: "fadd", 3: "fsub", 4: "fmax",
+                    5: "fmin", 6: "fmaxnm", 7: "fminnm", 8: "fnmul"}
+        if ftype > 1 or opcode not in fp_names:
+            return done("unsupported", ".inst", False)
+        i.ftype = ftype
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("fp2", fp_names[opcode])
+
+    # ---- Floating point: compare ------------------------------------------
+    if (word & 0xFF20FC00) == 0x1E202000:
+        ftype = (word >> 22) & 3
+        low = word & 0x1F
+        zero = bool(low & 0x8)
+        if ftype > 1 or (low & 0x7) != 0 or low not in (0x00, 0x08, 0x10, 0x18):
+            return done("unsupported", ".inst", False)
+        i.ftype = ftype
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        i.option = 1 if zero else 0
+        if zero and i.rm != 0:
+            return done("unsupported", ".inst", False)
+        return done("fcmp", "fcmpe" if (low & 0x10) else "fcmp")
+
+    # ---- Floating point: 1 source and precision conversion ----------------
+    if (word & 0xFF207C00) == 0x1E204000:
+        ftype = (word >> 22) & 3
+        opcode = (word >> 15) & 0x3F
+        if ftype > 1:
+            return done("unsupported", ".inst", False)
+        i.ftype = ftype
+        i.rn = (word >> 5) & 31
+        i.rd = word & 31
+        if opcode in (0, 1, 2, 3):
+            return done("fp1", ["fmov", "fabs", "fneg", "fsqrt"][opcode])
+        frint = {8: "frintn", 9: "frintp", 10: "frintm", 11: "frintz", 12: "frinta"}
+        if opcode in frint:
+            return done("fp1", frint[opcode])
+        if opcode == 4 and ftype == 1:
+            i.option = 1  # D -> S
+            return done("fcvt", "fcvt")
+        if opcode == 5 and ftype == 0:
+            i.option = 0  # S -> D
+            return done("fcvt", "fcvt")
+        return done("unsupported", ".inst", False)
+
+    # ---- Floating point <-> integer conversion and FMOV -------------------
+    if (word & 0x7F20FC00) == 0x1E200000:
+        ftype = (word >> 22) & 3
+        opcode = (word >> 16) & 7
+        rmode = (word >> 19) & 3
+        if ftype > 1:
+            return done("unsupported", ".inst", False)
+        if opcode in (0, 1):
+            signed = opcode == 0
+            if rmode == 0:
+                nm = "fcvtns" if signed else "fcvtnu"
+            elif rmode == 1:
+                nm = "fcvtps" if signed else "fcvtpu"
+            elif rmode == 2:
+                nm = "fcvtms" if signed else "fcvtmu"
+            else:
+                nm = "fcvtzs" if signed else "fcvtzu"
+        else:
+            nm = {2: "scvtf", 3: "ucvtf", 4: "fcvtas", 5: "fcvtau",
+                  6: "fmov", 7: "fmov"}[opcode]
+        i.ftype = ftype
+        i.option = opcode
+        i.shift_type = rmode
+        i.rn = (word >> 5) & 31
+        i.rd = word & 31
+        return done("fpcvt", nm)
+
+    # ---- Floating point scalar loads and stores ---------------------------
+    if (word & 0xFF000000) in (0xBD000000, 0xFD000000):
+        is_double = (word >> 30) & 1
+        opc = (word >> 22) & 3
+        if opc > 1:
+            return done("unsupported", ".inst", False)
+        i.size = 8 if is_double else 4
+        i.ftype = 1 if is_double else 0
+        i.imm = ((word >> 10) & 0xFFF) * i.size
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.sp_rn = True
+        if opc == 0:
+            return done("fpst", "str")
+        return done("fpld", "ldr")
+
+    if (word & 0xFF000000) in (0xBC000000, 0xFC000000):
+        is_double = (word >> 30) & 1
+        opc = (word >> 22) & 3
+        sub = (word >> 10) & 3
+        if opc > 1 or sub == 2:
+            return done("unsupported", ".inst", False)
+        i.size = 8 if is_double else 4
+        i.ftype = 1 if is_double else 0
+        i.imm = sext((word >> 12) & 0x1FF, 9)
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.sp_rn = True
+        if sub == 1:
+            i.wback = 2
+        elif sub == 3:
+            i.wback = 1
+        nm = "ldur" if (sub == 0 and opc) else ("stur" if sub == 0 else ("ldr" if opc else "str"))
+        return done("fpld" if opc else "fpst", nm)
 
     # ---- Load/store exclusive and acquire/release -------------------------
     if (word & 0x3F000000) == 0x08000000:

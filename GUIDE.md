@@ -185,6 +185,15 @@ Example output:
   00001004:  D65F03C0  ret
 ```
 
+Find text strings in the library (for example URLs, log tags or file names):
+
+```bash
+python -m arm64recomp strings demo_apk/lib/arm64-v8a/libdemo.so --grep demo
+```
+
+`strings` shows the virtual address of each string when the file is an ELF
+library. Use `-n 6` to show only longer strings and `--limit 20` to stop early.
+
 ## 6. Recompile to C++
 
 ```bash
@@ -238,6 +247,9 @@ int main() {
 `x0` to `x30`, `sp`, `flags` and the memory pages are in `a64::Context`.
 Arguments go in `x0`, `x1`, and so on. The return value is in `x0`.
 Set `ctx.sp` to a stack address before you call a function that uses the stack.
+
+`load_image` also applies `R_AARCH64_RELATIVE` data relocations and fills GOT
+slots for imported functions with their PLT stub addresses.
 
 Calls through PLT stubs go to `ctx.call_import`. The runtime has small stubs
 for common `libc` functions (`strlen`, `memcpy`, `memset`, `puts`, `malloc`,
@@ -310,7 +322,8 @@ Useful things to remember:
   Other unknown imports (for example `liblog` functions) are logged and do not
   run. They need host stubs.
 - Indirect branches that use switch tables are not resolved yet.
-- NEON/SIMD and floating-point instructions are not supported yet.
+- Scalar floating point (single and double) is supported. NEON/SIMD vector
+  instructions are not supported yet.
 - Atomics (`LDXR`/`STXR`/`LDAR`/`STLR`) run as plain loads and stores. `STXR`
   always reports success. This is enough for single-threaded game code, not for
   real threads.
