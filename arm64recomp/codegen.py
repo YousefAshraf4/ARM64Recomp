@@ -117,6 +117,12 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
         go(next_pc)
         return
 
+    if k == "extr":
+        out.append(f"uint64_t r = a64::extr_op({rg(ins.rn)}, {rg(ins.rm)}, {ins.imm}, {ins.sf});")
+        out.append(rs(ins.rd, "r"))
+        go(next_pc)
+        return
+
     # ---- control flow -----------------------------------------------------
     if k == "b":
         if ins.target in fn.insns:
@@ -423,6 +429,18 @@ def generate(analysis: Analysis, embed_image: bool = True, image_limit: int = 8 
         lines.append(f"    {{ {hx(fn.lo)}, {hx(fn.hi)}, {hx(fn.start)}, &{fn_label(fn.start)} }},")
     lines.append("};")
     lines.append("")
+    imports = sorted(elf.plt_imports.items())
+    lines.append("struct ImportEntry { uint64_t addr; const char* name; };")
+    lines.append("static const size_t kImportCount = " + str(len(imports)) + ";")
+    if imports:
+        lines.append("static const ImportEntry kImports[] = {")
+        for addr, name in imports:
+            safe = name.replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'    {{ {hx(addr)}, "{safe}" }},')
+        lines.append("};")
+    else:
+        lines.append("static const ImportEntry kImports[] = { { 0, nullptr } };")
+    lines.append("")
     lines.append("void load_image(a64::Context* c) {")
     lines.append("    for (const auto& seg : kImage) {")
     lines.append("        if (seg.data && seg.size) c->map_range(seg.addr, seg.data, seg.size);")
@@ -430,6 +448,9 @@ def generate(analysis: Analysis, embed_image: bool = True, image_limit: int = 8 
     lines.append("}")
     lines.append("")
     lines.append("bool call_function(a64::Context* c, uint64_t addr) {")
+    lines.append("    for (size_t i = 0; i < kImportCount; ++i) {")
+    lines.append("        if (addr == kImports[i].addr) { c->call_import(addr, kImports[i].name); return true; }")
+    lines.append("    }")
     lines.append("    for (const auto& f : kFunctions) {")
     lines.append("        if (addr >= f.lo && addr < f.hi) { f.fn(c, addr); return true; }")
     lines.append("    }")

@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <string>
 #include <unordered_map>
 
 namespace a64 {
@@ -22,6 +24,7 @@ struct Context {
     uint32_t flags = 0;
     uint64_t pc = 0;
     bool halted = false;
+    int exit_code = 0;
 
     struct Page {
         uint8_t b[4096];
@@ -32,8 +35,12 @@ struct Context {
     uint64_t unsupported = 0;
     uint32_t logged = 0;
     uint32_t log_limit = 16;
+    uint64_t heap_next = 0x40000000ULL; // bump allocator start for malloc stubs
+    bool builtin_imports = true;        // enable small libc stubs
+    std::function<bool(Context&, const char*)> import_hook; // optional custom resolver
 
     Context() { std::memset(x, 0, sizeof(x)); }
+    void call_import(uint64_t at, const char* name);
 
     inline uint8_t* page(uint64_t addr) {
         uint64_t base = addr & ~0xFFFULL;
@@ -76,6 +83,126 @@ struct Context {
         }
     }
 };
+
+// Small built-in libc stubs for common imported functions. Return false when the
+// import is unknown, so the caller can log it or use import_hook.
+inline bool default_import(Context& c, const char* name) {
+    auto eq = [&](const char* s) { return std::strcmp(name, s) == 0; };
+    auto read_str = [&](uint64_t addr, size_t maxlen) {
+        std::string s;
+        for (size_t i = 0; i < maxlen; ++i) {
+            uint8_t ch = c.read8(addr + i);
+            if (!ch) break;
+            s.push_back((char)ch);
+        }
+        return s;
+    };
+    if (eq("strlen")) {
+        uint64_t a = c.x[0], n = 0;
+        while (n < (1ULL << 24) && c.read8(a + n)) ++n;
+        c.x[0] = n;
+        return true;
+    }
+    if (eq("strcmp")) {
+        uint64_t a = c.x[0], b = c.x[1];
+        int res = 0;
+        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
+            uint8_t x = c.read8(a + i), y = c.read8(b + i);
+            if (x != y) { res = (int)x - (int)y; break; }
+            if (!x) break;
+        }
+        c.x[0] = (uint64_t)(int64_t)res;
+        return true;
+    }
+    if (eq("strcpy") || eq("strncpy")) {
+        uint64_t dst = c.x[0], src = c.x[1];
+        uint64_t limit = eq("strcpy") ? (1ULL << 24) : c.x[2];
+        uint64_t i = 0;
+        for (; i < limit; ++i) {
+            uint8_t ch = c.read8(src + i);
+            c.write8(dst + i, ch);
+            if (!ch) break;
+        }
+        c.x[0] = dst;
+        return true;
+    }
+    if (eq("memcpy") || eq("memmove")) {
+        uint64_t dst = c.x[0], src = c.x[1], n = c.x[2];
+        if (dst < src) {
+            for (uint64_t i = 0; i < n; ++i) c.write8(dst + i, c.read8(src + i));
+        } else {
+            for (uint64_t i = n; i > 0; --i) c.write8(dst + i - 1, c.read8(src + i - 1));
+        }
+        c.x[0] = dst;
+        return true;
+    }
+    if (eq("memset")) {
+        uint64_t dst = c.x[0];
+        int v = (int)c.x[1];
+        uint64_t n = c.x[2];
+        for (uint64_t i = 0; i < n; ++i) c.write8(dst + i, (uint8_t)v);
+        c.x[0] = dst;
+        return true;
+    }
+    if (eq("memcmp")) {
+        uint64_t a = c.x[0], b = c.x[1], n = c.x[2];
+        int res = 0;
+        for (uint64_t i = 0; i < n; ++i) {
+            uint8_t x = c.read8(a + i), y = c.read8(b + i);
+            if (x != y) { res = (int)x - (int)y; break; }
+        }
+        c.x[0] = (uint64_t)(int64_t)res;
+        return true;
+    }
+    if (eq("puts")) {
+        std::string s = read_str(c.x[0], 1 << 20);
+        std::fputs(s.c_str(), stdout);
+        std::fputc('\n', stdout);
+        std::fflush(stdout);
+        c.x[0] = 1; // non-negative on success
+        return true;
+    }
+    if (eq("putchar")) {
+        std::fputc((int)(unsigned char)c.x[0], stdout);
+        std::fflush(stdout);
+        c.x[0] = (uint64_t)(unsigned char)c.x[0];
+        return true;
+    }
+    if (eq("malloc")) {
+        uint64_t size = c.x[0];
+        uint64_t p = c.heap_next;
+        c.heap_next = (p + size + 15) & ~15ULL;
+        c.x[0] = p;
+        return true;
+    }
+    if (eq("calloc")) {
+        uint64_t total = c.x[0] * c.x[1];
+        uint64_t p = c.heap_next;
+        c.heap_next = (p + total + 15) & ~15ULL;
+        c.x[0] = p; // page memory starts zeroed
+        return true;
+    }
+    if (eq("free")) { return true; }
+    if (eq("abort")) { c.halted = true; c.exit_code = 134; return true; }
+    if (eq("exit") || eq("_exit")) {
+        c.halted = true;
+        c.exit_code = (int)(int32_t)c.x[0];
+        return true;
+    }
+    if (eq("__android_log_print")) { c.x[0] = 0; return true; }
+    return false;
+}
+
+inline void Context::call_import(uint64_t at, const char* name) {
+    if (import_hook && import_hook(*this, name)) return;
+    if (builtin_imports && default_import(*this, name)) return;
+    ++unsupported;
+    if (logged < log_limit) {
+        ++logged;
+        std::fprintf(stderr, "[ARM64Recomp] missing import %s called from 0x%llX\n",
+                     name ? name : "?", (unsigned long long)at);
+    }
+}
 
 // ---------------------------------------------------------------- registers
 inline uint64_t rget(Context* c, int n, bool sp) {
@@ -341,6 +468,17 @@ inline void decode_bit_masks(uint32_t n, uint32_t imms, uint32_t immr, int datas
     *tmask = t & dm;
 }
 // opc: 0 SBFM, 1 BFM, 2 UBFM. packed = (immr << 6) | imms.
+inline uint64_t extr_op(uint64_t hi, uint64_t lo, unsigned lsb, int sf) {
+    if (sf) {
+        lsb &= 63u;
+        if (lsb == 0) return lo;
+        return (lo >> lsb) | (hi << (64 - lsb));
+    }
+    uint32_t h = (uint32_t)hi, l = (uint32_t)lo;
+    lsb &= 31u;
+    if (lsb == 0) return l;
+    return (uint64_t)((uint32_t)((l >> lsb) | (h << (32 - lsb))));
+}
 inline uint64_t bfm_op(uint64_t dst, uint64_t src, unsigned packed, int opc, int sf) {
     unsigned immr = (packed >> 6) & 0x3F, imms = packed & 0x3F;
     int datasize = sf ? 64 : 32;

@@ -173,9 +173,9 @@ def build_dex() -> bytes:
     type_list_off = len(buf)
     buf += _u32(2) + _u16(3) + _u16(3)
     align4(buf)
-    # code_item for onCreate
+    # code_item for onCreate: const/4 v0, #7 ; return v0
     code_off = len(buf)
-    buf += struct.pack("<HHHHII", 1, 2, 0, 0, 0, 1) + _u32(0x0E)
+    buf += struct.pack("<HHHHII", 2, 2, 0, 0, 0, 2) + _u32(0x000F7012)
     # class_data_item
     class_data_off = len(buf)
     buf += uleb(0) + uleb(0) + uleb(2) + uleb(0)
@@ -291,6 +291,14 @@ def build_libso() -> bytes:
     # mulhi: umulh x0, x0, x1
     put(0x1070, 0x9BC17C00)
     put(0x1074, RET)
+    # hidden: w0 = w0 + w1 (no symbol; found only via .eh_frame)
+    put(0x1080, add_w_reg(0, 0, 1))
+    put(0x1084, RET)
+    # PLT stub at 0x10A0: adrp x16, page 0x1000; ldr x17, [x16, #0x100]; add x16, x16, #0x100; br x17
+    put(0x10A0, 0x90000010)
+    put(0x10A4, 0xF9408211)
+    put(0x10A8, 0x91008210)
+    put(0x10AC, 0xD61F0220)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -332,6 +340,12 @@ def build_libso() -> bytes:
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
+    # .rela.plt: puts GOT entry at 0x1100 (symbol 1, R_AARCH64_JUMP_SLOT)
+    rela = struct.pack("<QQq", 0x1100, (1 << 32) | 1026, 0)
+    # .eh_frame: one CIE and one FDE for the hidden function at 0x1080 (8 bytes)
+    cie_body = _u32(0) + bytes([1]) + b"\x00" + bytes([1, 0, 30])
+    fde_body = _u32(17) + struct.pack("<QQ", 0x1080, 8)
+    eh = _u32(len(cie_body)) + cie_body + _u32(len(fde_body)) + fde_body + _u32(0)
 
     shstr = bytearray(b"\x00")
 
@@ -344,6 +358,9 @@ def build_libso() -> bytes:
     n_dynstr = sstr(".dynstr")
     n_dynsym = sstr(".dynsym")
     n_dynamic = sstr(".dynamic")
+    n_rela = sstr(".rela.plt")
+    n_plt = sstr(".plt")
+    n_eh = sstr(".eh_frame")
     n_shstrtab = sstr(".shstrtab")
 
     # Layout: ELF header + one phdr, then the small sections, then .text at 0x1000.
@@ -356,18 +373,22 @@ def build_libso() -> bytes:
     dynsym_off = off; off += len(dynsym)
     off = align(off, 8)
     dynamic_off = off; off += len(dynamic)
+    off = align(off, 8)
+    rela_off = off; off += len(rela)
+    off = align(off, 4)
+    eh_off = off; off += len(eh)
     shstr_off = off; off += len(shstr)
     assert off <= text_off
     off = text_off
     text_off = off
     end_text = text_off + len(text)
     shoff = align(end_text, 8)
-    total = shoff + 6 * 64
+    total = shoff + 9 * 64
 
     out = bytearray(total)
     # ELF header
     header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + b"\x00" * 9,
-                         3, 183, 1, 0, 64, shoff, 0, 64, 56, 1, 64, 6, 5)
+                         3, 183, 1, 0, 64, shoff, 0, 64, 56, 1, 64, 9, 8)
     out[:64] = header
     # Program header: one RWX PT_LOAD covering file up to end of text
     phdr = struct.pack("<IIQQQQQQ", 1, 7, 0, 0, 0, end_text, end_text + 0x1000, 0x1000)
@@ -375,6 +396,8 @@ def build_libso() -> bytes:
     out[dynstr_off:dynstr_off + len(dynstr)] = dynstr
     out[dynsym_off:dynsym_off + len(dynsym)] = dynsym
     out[dynamic_off:dynamic_off + len(dynamic)] = dynamic
+    out[rela_off:rela_off + len(rela)] = rela
+    out[eh_off:eh_off + len(eh)] = eh
     out[shstr_off:shstr_off + len(shstr)] = bytes(shstr)
     out[text_off:text_off + len(text)] = text
 
@@ -389,6 +412,9 @@ def build_libso() -> bytes:
         sh(n_dynstr, 3, 2, dynstr_off, dynstr_off, len(dynstr)),
         sh(n_dynsym, 11, 2, dynsym_off, dynsym_off, len(dynsym), 2, 1, 8, 24),
         sh(n_dynamic, 6, 3, dynamic_off, dynamic_off, len(dynamic), 2, 0, 8, 16),
+        sh(n_rela, 4, 0x42, rela_off, rela_off, len(rela), 3, 1, 8, 24),
+        sh(n_plt, 1, 6, 0x10A0, text_off + 0xA0, 16, 0, 0, 4),
+        sh(n_eh, 1, 2, eh_off, eh_off, len(eh), 0, 0, 8),
         sh(n_shstrtab, 3, 0, 0, shstr_off, len(shstr)),
     ]
     for i, sec in enumerate(secs):
@@ -424,6 +450,7 @@ HARNESS = r'''
 #include "arm64_runtime.hpp"
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 
 namespace arm64recomp {
 void load_image(a64::Context* c);
@@ -479,6 +506,25 @@ int main() {
         arm64recomp::call_function(&c, 0x1070);
         CHECK(c.x[0] == 1ULL);
     }
+    {
+        // Function found through .eh_frame, not a symbol.
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 4; c.x[1] = 5;
+        arm64recomp::call_function(&c, 0x1080);
+        CHECK((uint32_t)c.x[0] == 9u);
+    }
+    {
+        // PLT stub -> imported puts() via the built-in libc stub.
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        const char* msg = "hello from guest";
+        for (size_t i = 0; i <= std::strlen(msg); ++i) c.write8(0x50000 + i, (uint8_t)msg[i]);
+        c.x[0] = 0x50000;
+        bool ok = arm64recomp::call_function(&c, 0x10A0);
+        CHECK(ok);
+        CHECK(c.unsupported == 0);
+    }
     if (failures == 0) std::printf("HARNESS OK\n");
     return failures ? 1 : 0;
 }
@@ -532,6 +578,10 @@ def main() -> int:
     assert "[native]" in r.stdout
     r = cli("dex", str(apk_path), "--methods", "onCreate")
     assert "onCreate() -> void" in r.stdout and "code units" in r.stdout
+    r = cli("dex", str(apk_path), "--code", "onCreate")
+    assert "com.example.game.MainActivity.onCreate" in r.stdout, r.stdout
+    assert "const/4 v0, #7" in r.stdout, r.stdout
+    assert "return v0" in r.stdout, r.stdout
     print("PASS dex")
 
     so_dir = tmp / "so"
@@ -566,7 +616,8 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 5 functions" in r.stdout, r.stdout
+    assert "Recompiled 6 functions" in r.stdout, r.stdout
+    assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     (gen_dir / "main.cpp").write_text(HARNESS)
     exe = gen_dir / ("test.exe" if os.name == "nt" else "test")
     cc = find_compiler()
@@ -577,6 +628,7 @@ def main() -> int:
         compile_cmd = [cc, "-O2", "-std=c++17", "-Wall", "-Wextra"] + sources + ["-o", str(exe)]
     run(compile_cmd)
     run_res = run([str(exe)])
+    assert "hello from guest" in run_res.stdout, run_res.stdout + run_res.stderr
     assert "HARNESS OK" in run_res.stdout, run_res.stdout + run_res.stderr
     print("PASS recompile + native execution (" + cc + "):", run_res.stdout.strip())
 

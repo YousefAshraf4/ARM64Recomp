@@ -76,6 +76,8 @@ class Elf64:
     needed: list[str] = field(default_factory=list)
     init_array: list[int] = field(default_factory=list)
     fini_array: list[int] = field(default_factory=list)
+    plt_imports: dict[int, str] = field(default_factory=dict)
+    eh_frames: list[tuple[int, int]] = field(default_factory=list)
 
     @classmethod
     def from_bytes(cls, data: bytes, path: str = "<memory>") -> "Elf64":
@@ -139,6 +141,8 @@ class Elf64:
         self._parse_symbols(SHT_DYNSYM, self.dynsyms)
         self._parse_symbols(SHT_SYMTAB, self.symbols)
         self._parse_dynamic()
+        self._parse_plt()
+        self._parse_eh_frame()
         return self
 
     @classmethod
@@ -202,6 +206,194 @@ class Elf64:
         if fini_off and fini_sz:
             blob = self.read(fini_off, fini_sz)
             self.fini_array = list(struct.unpack(f"<{len(blob) // 8}Q", blob[:len(blob) // 8 * 8]))
+
+    def _parse_plt(self) -> None:
+        """Map PLT stub addresses to imported function names via .rela.plt + GOT addresses."""
+        rela = next((s for s in self.sections if s.name == ".rela.plt" or s.name == ".rela.plt.sec"), None)
+        if rela is None:
+            return
+        got_to_name: dict[int, str] = {}
+        for off in range(0, len(rela.data) - 23, 24):
+            r_offset, r_info, _addend = struct.unpack_from("<QQq", rela.data, off)
+            rtype = r_info & 0xFFFFFFFF
+            sym_idx = r_info >> 32
+            if rtype in (1026, 1025) and sym_idx < len(self.dynsyms) and self.dynsyms[sym_idx].name:
+                got_to_name[r_offset] = self.dynsyms[sym_idx].name
+        if not got_to_name:
+            return
+        for sec in self.sections:
+            if not sec.name.startswith(".plt"):
+                continue
+            data = sec.data
+            for off in range(0, len(data) - 7, 4):
+                w = struct.unpack_from("<I", data, off)[0]
+                # ADRP X16, page
+                if (w & 0x9F00001F) != 0x90000010:
+                    continue
+                w2 = struct.unpack_from("<I", data, off + 4)[0]
+                # LDR X17, [X16, #imm12*8]
+                if (w2 & 0xFFC00000) != 0xF9400000:
+                    continue
+                if ((w2 >> 5) & 31) != 16 or (w2 & 31) != 17:
+                    continue
+                immlo = (w >> 29) & 3
+                immhi = (w >> 5) & 0x7FFFF
+                imm = (immhi << 2) | immlo
+                if imm & (1 << 20):
+                    imm -= (1 << 21)
+                page = (sec.addr + off) & ~0xFFF
+                imm12 = (w2 >> 10) & 0xFFF
+                got = page + (imm << 12) + imm12 * 8
+                name = got_to_name.get(got)
+                if name:
+                    self.plt_imports[sec.addr + off] = name
+
+    def _parse_eh_frame(self) -> None:
+        """Collect function ranges from .eh_frame (DWARF unwind tables)."""
+        sec = next((s for s in self.sections if s.name == ".eh_frame"), None)
+        if sec is None or len(sec.data) < 16:
+            return
+        data = sec.data
+        base = sec.addr
+
+        def uleb(p: int) -> tuple[int, int]:
+            v = 0
+            shift = 0
+            while p < len(data):
+                b = data[p]; p += 1
+                v |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+            return v, p
+
+        def sleb(p: int) -> tuple[int, int]:
+            v = 0
+            shift = 0
+            b = 0
+            while p < len(data):
+                b = data[p]; p += 1
+                v |= (b & 0x7F) << shift
+                shift += 7
+                if not (b & 0x80):
+                    break
+            if b & 0x40:
+                v -= (1 << shift)
+            return v, p
+
+        def encoded_size(enc: int) -> int:
+            fmt = enc & 0x0F
+            return {0x00: 8, 0x02: 2, 0x03: 4, 0x04: 8, 0x0A: 2, 0x0B: 4, 0x0C: 8}.get(fmt, 0)
+
+        def read_encoded(p: int, enc: int) -> tuple[int | None, int]:
+            fmt = enc & 0x0F
+            pcrel = bool(enc & 0x10)
+            field_addr = base + p
+            if fmt == 0x00 or fmt == 0x04:
+                if p + 8 > len(data):
+                    return None, p
+                val = struct.unpack_from("<Q", data, p)[0]; p += 8
+            elif fmt == 0x03:
+                if p + 4 > len(data):
+                    return None, p
+                val = struct.unpack_from("<I", data, p)[0]; p += 4
+            elif fmt == 0x0B:
+                if p + 4 > len(data):
+                    return None, p
+                val = struct.unpack_from("<i", data, p)[0]; p += 4
+            elif fmt == 0x0C:
+                if p + 8 > len(data):
+                    return None, p
+                val = struct.unpack_from("<q", data, p)[0]; p += 8
+            elif fmt == 0x02:
+                if p + 2 > len(data):
+                    return None, p
+                val = struct.unpack_from("<H", data, p)[0]; p += 2
+            elif fmt == 0x0A:
+                if p + 2 > len(data):
+                    return None, p
+                val = struct.unpack_from("<h", data, p)[0]; p += 2
+            elif fmt == 0x01:
+                val, p = uleb(p)
+            elif fmt == 0x09:
+                val, p = sleb(p)
+            else:
+                return None, p
+            if pcrel:
+                val += field_addr
+            return val, p
+
+        cies: dict[int, int] = {}
+        pos = 0
+        while pos + 4 <= len(data):
+            rec_start = pos
+            length = struct.unpack_from("<I", data, pos)[0]
+            pos += 4
+            if length == 0:
+                break
+            if length == 0xFFFFFFFF:
+                if pos + 8 > len(data):
+                    break
+                length = struct.unpack_from("<Q", data, pos)[0]
+                pos += 8
+            rec_end = pos + length
+            if rec_end > len(data) or pos + 4 > rec_end:
+                break
+            cie_id = struct.unpack_from("<I", data, pos)[0]
+            cie_field = pos
+            pos += 4
+            if cie_id == 0:  # CIE
+                if pos + 2 > rec_end:
+                    pos = rec_end
+                    continue
+                version = data[pos]; pos += 1
+                z = data.find(b"\x00", pos, rec_end)
+                if z < 0:
+                    pos = rec_end
+                    continue
+                aug = data[pos:z].decode("latin1")
+                pos = z + 1
+                _code_align, pos = uleb(pos)
+                _data_align, pos = sleb(pos)
+                if version == 1:
+                    pos += 1
+                else:
+                    _ra, pos = uleb(pos)
+                enc = 0x00
+                if "z" in aug and pos < rec_end:
+                    aug_len, pos = uleb(pos)
+                    aug_end = min(rec_end, pos + aug_len)
+                    p = pos
+                    for ch in aug[1:]:
+                        if ch == "L":
+                            p += 1
+                        elif ch == "P":
+                            if p >= aug_end:
+                                break
+                            penc = data[p]; p += 1
+                            if (penc & 0x70) == 0x50:
+                                _skip = 8 if penc & 0x80 else 4
+                                p += _skip
+                            else:
+                                p += encoded_size(penc) or 8
+                        elif ch == "R":
+                            if p < aug_end:
+                                enc = data[p]; p += 1
+                        elif ch == "S":
+                            pass
+                    pos = aug_end
+                cies[rec_start] = enc
+            else:  # FDE
+                cie_start = cie_field - cie_id
+                enc = cies.get(cie_start)
+                if enc is not None:
+                    start, p2 = read_encoded(pos, enc)
+                    if start is not None:
+                        # Address range uses the same format without the pcrel bit.
+                        rng, p2 = read_encoded(p2, enc & ~0x70)
+                        if rng is not None and rng > 0:
+                            self.eh_frames.append((start & 0xFFFFFFFFFFFFFFFF, rng))
+            pos = rec_end
 
     def read(self, vaddr: int, size: int) -> bytes:
         """Read guest memory by virtual address from the loaded segments."""

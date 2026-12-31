@@ -118,6 +118,16 @@ Method output shows the Java-style signature. `[native]` marks a method that
 calls into a native library. `[N code units]` shows that the method has Dalvik
 bytecode.
 
+Disassemble Dalvik bytecode:
+
+```bash
+python -m arm64recomp dex demo.apk --code onCreate
+```
+
+Give a class or method name after `--code` to filter. Give nothing to
+disassemble every method that has bytecode. Index operands are shown as names
+when the DEX file has them.
+
 ## 4. Extract the native library
 
 Recompilation works on a `.so` file. Extract `lib/arm64-v8a/*.so` from the APK
@@ -224,6 +234,20 @@ int main() {
 Arguments go in `x0`, `x1`, and so on. The return value is in `x0`.
 Set `ctx.sp` to a stack address before you call a function that uses the stack.
 
+Calls through PLT stubs go to `ctx.call_import`. The runtime has small stubs
+for common `libc` functions (`strlen`, `memcpy`, `memset`, `puts`, `malloc`,
+`free` and others). To add your own, set `ctx.import_hook`:
+
+```cpp
+ctx.import_hook = [](a64::Context& c, const char* name) -> bool {
+    if (std::strcmp(name, "my_engine_log") == 0) {
+        // Read the guest string at c.x[0] with c.read8(c.x[0] + i).
+        return true;
+    }
+    return false; // false: try the built-in stubs, then log the missing import
+};
+```
+
 ### Windows with MSVC
 
 Open an "x64 Native Tools Command Prompt for VS":
@@ -274,10 +298,12 @@ A real APK is much larger than the demo. A common start is:
 
 Useful things to remember:
 
-- The recompiler starts from ELF symbols, `init_array` and function call
-  targets. Stripped libraries give fewer functions.
-- Calls to unknown or external addresses (for example `libc` or `liblog`
-  functions) are logged and do not run. They need host stubs.
+- The recompiler starts from ELF symbols, `init_array`, `fini_array`,
+  `.eh_frame` unwind entries and function call targets. Stripped libraries
+  give fewer functions.
+- Calls through PLT stubs reach built-in `libc` stubs or your `import_hook`.
+  Other unknown imports (for example `liblog` functions) are logged and do not
+  run. They need host stubs.
 - Indirect branches that use switch tables are not resolved yet.
 - NEON/SIMD and floating-point instructions are not supported yet.
 

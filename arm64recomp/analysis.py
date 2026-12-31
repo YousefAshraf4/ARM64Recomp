@@ -80,6 +80,9 @@ def analyze(elf: Elf64) -> Analysis:
     for arr in (elf.init_array, elf.fini_array):
         for a in arr:
             add_seed(a & 0xFFFFFFFFFFFFFFFF)
+    for start, _size in elf.eh_frames:
+        if elf.is_code_address(start):
+            add_seed(start & 0xFFFFFFFFFFFFFFFF)
     if elf.e_type == 2 and elf.e_entry:
         add_seed(elf.e_entry, "_start")
 

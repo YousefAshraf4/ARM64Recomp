@@ -20,8 +20,12 @@ into C++ that can be compiled for a native PC port.
   fields, native methods and methods with Dalvik code.
 - **Native library inspection (`libinfo`, `libs`)**: ELF64 AArch64 parser with
   segments, SONAME, `DT_NEEDED`, exported and imported symbols and `init_array`.
+- **DEX bytecode disassembler (`dex --code`)**: decodes Dalvik instructions
+  (moves, constants, fields, arrays, invokes, branches, arithmetic) and resolves
+  string, type, method and field references.
 - **Function discovery (`functions`)**: recursive traversal from symbols,
-  `init_array` and call targets to recover functions without a symbol table.
+  `init_array`, `fini_array`, `.eh_frame` unwind entries and call targets to
+  recover functions without a symbol table.
 - **AArch64 disassembler (`disasm`)**: decodes a core subset of the ARM64
   integer instruction set (moves, arithmetic, logical, bitfield, branches,
   calls, loads/stores, conditionals, division, multiply/add).
@@ -29,6 +33,11 @@ into C++ that can be compiled for a native PC port.
   the runtime header (`runtime/arm64_runtime.hpp`) that implements the AArch64
   register file, flags, memory model, helpers and a dispatch table. Generated
   code is portable C++17 (GCC/Clang, x86-64 or ARM64).
+- **PLT import stubs**: `recompile` maps PLT stubs to imported functions.
+  Calls go to `Context::call_import`, which has small built-in `libc` stubs
+  (`strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`, `memcmp`, `puts`,
+  `putchar`, `malloc`, `calloc`, `free`, `exit`, `abort`) and an optional
+  `import_hook` for your own code.
 - **Honest reporting**: unsupported instructions are reported as warnings and
   log once at runtime instead of failing silently.
 
@@ -57,6 +66,7 @@ On Windows (Command Prompt or PowerShell):
 .\arm64recomp.cmd libs game.apk
 .\arm64recomp.cmd dex game.apk --verbose
 .\arm64recomp.cmd dex game.apk --methods native
+.\arm64recomp.cmd dex game.apk --code onCreate
 ```
 
 `arm64recomp.cmd` finds Python and runs the tool. You can also use
@@ -70,6 +80,7 @@ python3 -m arm64recomp manifest game.apk -o manifest.xml
 python3 -m arm64recomp libs game.apk
 python3 -m arm64recomp dex game.apk --verbose
 python3 -m arm64recomp dex game.apk --methods native
+python3 -m arm64recomp dex game.apk --code onCreate
 ```
 
 Native library workflow (use `arm64recomp.cmd` or `py -m arm64recomp` on Windows):
@@ -121,7 +132,8 @@ You can also install the `arm64recomp` command with `pip install .`.
 - `recompile --no-image`: do not embed the ELF data segments (useful for very
   large libraries; load the library image yourself at runtime).
 - `recompile --runtime-dir <dir>`: where to find `arm64_runtime.hpp`.
-- `libinfo --symbols`, `dex --verbose`, `dex --classes TEXT`, `dex --methods TEXT`.
+- `libinfo --symbols`, `dex --verbose`, `dex --classes TEXT`, `dex --methods TEXT`,
+  `dex --code [TEXT]` (Dalvik bytecode disassembly; all methods when TEXT is empty).
 - `disasm --start 0xADDR --count N` disassembles a raw address range.
 
 ## Supported AArch64 instructions (v0.1)
@@ -131,8 +143,8 @@ Arithmetic: `ADD`/`ADDS`/`SUB`/`SUBS` (immediate, shifted register, extended
 register, with carry), `ADC(S)`, `SBC(S)`, `CMP`/`CMN` aliases, `NEG` aliases.
 Logical: `AND`/`ORR`/`EOR`/`AND(S)`/`BIC`/`ORN`/`EON` (immediate and shifted
 register), `TST`.
-Bitfield: `SBFM`, `BFM`, `UBFM` (covers `LSL`/`LSR`/`ASR`/`UXT*`/`SXT*`/bitfield
-extract and insert aliases).
+Bitfield: `SBFM`, `BFM`, `UBFM`, `EXTR` (covers `LSL`/`LSR`/`ASR`/`UXT*`/`SXT*`/
+bitfield extract and insert aliases).
 Multiply and divide: `MADD`, `MSUB`, `MUL`, `SMADDL`, `SMSUBL`, `UMADDL`,
 `UMSUBL`, `SMULH`, `UMULH`, `UDIV`, `SDIV`, `LSLV`, `LSRV`, `ASRV`, `RORV`.
 Bit manipulation: `RBIT`, `REV`, `REV16`, `REV32`, `CLZ`, `CLS`.
@@ -155,18 +167,19 @@ of a commercial Android game also needs:
 
 1. **More of the ISA**: scalar floating point, NEON/SIMD, atomics (`LDXR`/`STXR`,
    `LDAR`/`STLR`), pointer authentication and PAC-aware prologues.
-2. **Linkage and relocations**: resolve PLT/GOT entries and relocations so calls
-   into `libc`, `liblog`, `libOpenSLES`, JNI and other Android libraries can be
-   routed to host stubs (audio, input, files, EGL/Vulkan, logging).
+2. **Linkage and relocations**: PLT stubs now route to imported names and
+   built-in stubs. Still needed: general relocations, more `libc`/`liblog`,
+   `libOpenSLES`, JNI and Android framework functions (audio, input, files,
+   EGL/Vulkan).
 3. **Android/JNI runtime layer**: provide `JNIEnv`, `JavaVM`, `ANativeActivity`
    and common `libc`/`pthread`/`dlopen` functions, plus an ELF loader for the
    remaining libraries of the APK.
-4. **DEX decompilation**: v0.1 parses DEX metadata (classes, methods, fields,
-   native flags, code presence). A Java/C++ decompiler for Dalvik bytecode and
-   il2cpp metadata (`global-metadata.dat`) is the next big step.
-5. **Better recovery**: `.eh_frame`-based function discovery, switch jump table
-   resolution, indirect call classification, and function-level optimisation
-   (register caching, direct calls instead of dispatch).
+4. **DEX decompilation**: v0.1 parses DEX metadata and disassembles Dalvik
+   bytecode. A Java/C++ decompiler and il2cpp metadata
+   (`global-metadata.dat`) support are the next big steps.
+5. **Better recovery**: switch jump table resolution, indirect call
+   classification, and function-level optimisation (register caching, direct
+   calls instead of dispatch).
 6. **Rendering and platform layer**: map Unity/Unreal/native renderer entry
    points to a PC window, audio and input backend.
 

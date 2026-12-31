@@ -45,6 +45,9 @@ def disasm(ins: Insn) -> str:
     if k in ("sbfm", "ubfm", "bfm"):
         return f"{k} {rd}, {rn}, #{ins.imm}, #{ins.size}"
 
+    if k == "extr":
+        return f"extr {gpr(ins.rd, ins.sf)}, {gpr(ins.rn, ins.sf)}, {gpr(ins.rm, ins.sf)}, #{ins.imm}"
+
     if k in ("b", "bl"):
         return f"{k} 0x{ins.target & 0xFFFFFFFFFFFFFFFF:x}"
 

@@ -92,6 +92,21 @@ def cmd_dex(args) -> int:
     total_classes = total_methods = total_native = 0
     for name in names:
         dex = DexFile(apk.read(name), name)
+        if args.code is not None:
+            from .dalvik import disassemble
+            low = args.code.lower()
+            for cls in dex.classes:
+                for m in cls.methods:
+                    if not m.has_code:
+                        continue
+                    if low and low not in cls.descriptor.lower() and low not in m.name.lower():
+                        continue
+                    params, ret = java_method(m.descriptor)
+                    print(f"; {cls.java_name}.{m.name}({params}) -> {ret}")
+                    for line in disassemble(dex, m):
+                        print("  " + line)
+                    total_methods += 1
+            continue
         if args.methods:
             low = args.methods.lower()
             for cls in dex.classes:
@@ -118,7 +133,12 @@ def cmd_dex(args) -> int:
                     print(f"  {cls.java_name}  ({len(cls.methods)} methods{extra})")
                 elif args.classes and args.classes.lower() in cls.descriptor.lower():
                     print(f"  {cls.java_name}  ({len(cls.methods)} methods{extra})")
-    if not args.methods:
+    if args.code is not None:
+        if not total_methods:
+            print("No matching methods with bytecode.")
+        else:
+            print(f"\nTotal: {total_methods} methods")
+    elif not args.methods:
         print(f"\nTotal: {total_classes} classes, {total_methods} methods, {total_native} native")
     return 0
 
@@ -215,6 +235,8 @@ def cmd_recompile(args) -> int:
     total_insns = sum(len(f.insns) for f in an.functions.values())
     unsup = sum(len(f.unsupported()) for f in an.functions.values())
     print(f"Recompiled {len(an.functions)} functions ({total_insns} instructions) -> {out_path}")
+    if elf.plt_imports:
+        print(f"Imported functions via PLT: {len(elf.plt_imports)}")
     if unsup:
         print(f"Unsupported instructions: {unsup} (they log and continue at runtime)")
     for w in warnings:
@@ -256,6 +278,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("apk")
     sp.add_argument("--methods", metavar="TEXT", help="list methods whose class or name contains TEXT")
     sp.add_argument("--classes", metavar="TEXT", help="show only classes that contain TEXT")
+    sp.add_argument("--code", metavar="TEXT", nargs="?", const="", default=None,
+                    help="disassemble Dalvik bytecode of methods that match TEXT (all when empty)")
     sp.add_argument("-v", "--verbose", action="store_true", help="show every class")
     sp.set_defaults(handler=cmd_dex)
 

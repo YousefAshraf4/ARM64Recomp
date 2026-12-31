@@ -36,6 +36,7 @@ class DexMethod:
     access: int
     has_code: bool = False
     code_units: int = 0
+    code_off: int = 0
 
     @property
     def is_native(self) -> bool:
@@ -191,14 +192,29 @@ class DexFile:
                 self._parse_class_data(cls, class_data_off)
             self.classes.append(cls)
 
-    def _method_code(self, code_off: int) -> tuple[bool, int]:
+    def _method_code(self, code_off: int) -> tuple[bool, int, int]:
         if not code_off:
-            return False, 0
+            return False, 0, 0
         try:
             insns_size = struct.unpack_from("<I", self.data, code_off + 12)[0]
-            return True, insns_size
+            return True, insns_size, code_off
         except struct.error:
-            return bool(code_off), 0
+            return bool(code_off), 0, code_off
+
+    def code_units(self, method: DexMethod) -> list[int]:
+        """Return the 16-bit instruction units of a method's code item."""
+        if not method.code_off:
+            return []
+        try:
+            size = struct.unpack_from("<I", self.data, method.code_off + 12)[0]
+        except struct.error:
+            return []
+        base = method.code_off + 16
+        if base + size * 2 > len(self.data):
+            size = max(0, (len(self.data) - base) // 2)
+        if size == 0:
+            return []
+        return list(struct.unpack_from(f"<{size}H", self.data, base))
 
     def _parse_class_data(self, cls: DexClass, off: int) -> None:
         d = self.data
@@ -230,5 +246,5 @@ class DexFile:
                 if idx < len(self.method_ids):
                     _c, proto_idx, name = self.method_ids[idx]
                     desc = self.protos[proto_idx] if proto_idx < len(self.protos) else "()V"
-                    has_code, units = self._method_code(code_off)
-                    cls.methods.append(DexMethod(name, desc, access, has_code, units))
+                    has_code, units, coff = self._method_code(code_off)
+                    cls.methods.append(DexMethod(name, desc, access, has_code, units, coff))

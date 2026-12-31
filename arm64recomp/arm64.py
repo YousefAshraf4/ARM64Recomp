@@ -204,7 +204,14 @@ def parse_insn(word: int, addr: int) -> Insn:
 
     # ---- Extract ----------------------------------------------------------
     if (word & 0x1F800000) == 0x13800000:
-        return done("unsupported", "extr", False)
+        n = (word >> 22) & 1
+        o0 = (word >> 21) & 1
+        if n != sf or o0 != 0:
+            return done("unsupported", ".inst", False)
+        i.imm = (word >> 10) & 0x3F
+        i.rm = (word >> 16) & 31
+        i.rn = (word >> 5) & 31
+        return done("extr", "extr")
 
     # ---- Branches (immediate) --------------------------------------------
     if (word & 0x7C000000) == 0x14000000:
