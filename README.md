@@ -14,7 +14,8 @@ Add the steps to install and run this project.
 
 - `README.md` - this file.
 - `.gitignore` - files that git must not track.
+- `LICENSE` - the MIT license text.
 
 ## License
 
-Add a license file if you want others to use this project.
+This project uses the MIT license. See the `LICENSE` file.
