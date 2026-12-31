@@ -25,6 +25,11 @@ struct Context {
     uint64_t pc = 0;
     bool halted = false;
     int exit_code = 0;
+    uint64_t tpidr = 0; // TPIDR_EL0 thread pointer
+
+    // One-entry page cache for fast memory access.
+    uint64_t page_cache_base = ~0ULL;
+    uint8_t* page_cache_ptr = nullptr;
 
     struct Page {
         uint8_t b[4096];
@@ -44,27 +49,53 @@ struct Context {
 
     inline uint8_t* page(uint64_t addr) {
         uint64_t base = addr & ~0xFFFULL;
+        if (base == page_cache_base && page_cache_ptr) return page_cache_ptr;
         auto it = pages.find(base);
+        uint8_t* raw;
         if (it == pages.end()) {
             auto p = std::make_unique<Page>();
-            uint8_t* raw = p->b;
+            raw = p->b;
             pages.emplace(base, std::move(p));
-            return raw;
+        } else {
+            raw = it->second->b;
         }
-        return it->second->b;
+        page_cache_base = base;
+        page_cache_ptr = raw;
+        return raw;
     }
     inline uint8_t read8(uint64_t a) { return page(a)[a & 0xFFF]; }
     inline void write8(uint64_t a, uint8_t v) { page(a)[a & 0xFFF] = v; }
     inline uint64_t read(uint64_t a, unsigned bytes) {
+        unsigned off = (unsigned)(a & 0xFFF);
+        if (off + bytes <= 4096) {
+            const uint8_t* p = page(a) + off;
+            uint64_t v = 0;
+            for (unsigned i = 0; i < bytes; ++i) v |= (uint64_t)p[i] << (8 * i);
+            return v;
+        }
         uint64_t v = 0;
         for (unsigned i = 0; i < bytes; ++i) v |= (uint64_t)read8(a + i) << (8 * i);
         return v;
     }
     inline void write(uint64_t a, uint64_t v, unsigned bytes) {
+        unsigned off = (unsigned)(a & 0xFFF);
+        if (off + bytes <= 4096) {
+            uint8_t* p = page(a) + off;
+            for (unsigned i = 0; i < bytes; ++i) p[i] = (uint8_t)(v >> (8 * i));
+            return;
+        }
         for (unsigned i = 0; i < bytes; ++i) write8(a + i, (uint8_t)(v >> (8 * i)));
     }
     inline void map_range(uint64_t addr, const uint8_t* data, size_t len) {
-        for (size_t i = 0; i < len; ++i) write8(addr + i, data[i]);
+        size_t i = 0;
+        while (i < len) {
+            uint64_t a = addr + i;
+            unsigned off = (unsigned)(a & 0xFFF);
+            size_t chunk = 4096 - off;
+            if (chunk > len - i) chunk = len - i;
+            std::memcpy(page(a) + off, data + i, chunk);
+            i += chunk;
+        }
     }
     void unimplemented(uint64_t at, uint32_t word, const char* name) {
         ++unsupported;

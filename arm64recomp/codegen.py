@@ -57,7 +57,8 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
     at = hx(ins.addr)
 
     def go(next_addr: int) -> None:
-        out.append(f"pc = {hx(next_addr)}; continue;")
+        # Linear emission: execution falls through to the next instruction.
+        del next_addr
 
     def unsupported() -> None:
         out.append(f'c->unimplemented({at}, 0x{w:08X}u, "{ins.name}");')
@@ -124,9 +125,12 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
         return
 
     # ---- control flow -----------------------------------------------------
+    def target_label(addr: int) -> str:
+        return f"L_{addr:X}"
+
     if k == "b":
         if ins.target in fn.insns:
-            out.append(f"pc = {hx(ins.target)}; continue;")
+            out.append(f"goto {target_label(ins.target)};")
         else:
             out.append(f"call_function(c, {hx(ins.target)});")
             out.append("return;")
@@ -138,15 +142,13 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
         return
     if k == "bcond":
         cond = ins.cond
+        internal = ins.target in fn.insns
+        taken = f"goto {target_label(ins.target)};" if internal else \
+                f"{{ call_function(c, {hx(ins.target)}); return; }}"
         if cond >= 14:
-            taken = f"pc = {hx(ins.target)}; continue;" if ins.target in fn.insns else \
-                    f"call_function(c, {hx(ins.target)}); return;"
             out.append(taken)
         else:
-            if ins.target in fn.insns:
-                out.append(f"if (a64::cond_ok(c->flags, {cond})) {{ pc = {hx(ins.target)}; continue; }}")
-            else:
-                out.append(f"if (a64::cond_ok(c->flags, {cond})) {{ call_function(c, {hx(ins.target)}); return; }}")
+            out.append(f"if (a64::cond_ok(c->flags, {cond})) {taken}")
         go(next_pc)
         return
     if k in ("cbz", "cbnz"):
@@ -154,19 +156,17 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
         if ins.sf == 0:
             val = f"(uint32_t){val}"
         cmp = "==" if k == "cbz" else "!="
-        if ins.target in fn.insns:
-            out.append(f"if ({val} {cmp} 0) {{ pc = {hx(ins.target)}; continue; }}")
-        else:
-            out.append(f"if ({val} {cmp} 0) {{ call_function(c, {hx(ins.target)}); return; }}")
+        taken = f"goto {target_label(ins.target)};" if ins.target in fn.insns else \
+                f"{{ call_function(c, {hx(ins.target)}); return; }}"
+        out.append(f"if ({val} {cmp} 0) {taken}")
         go(next_pc)
         return
     if k in ("tbz", "tbnz"):
         val = f"(({rg(ins.rd)} >> {ins.imm}) & 1ULL)"
         cmp = "== 0" if k == "tbz" else "!= 0"
-        if ins.target in fn.insns:
-            out.append(f"if ({val} {cmp}) {{ pc = {hx(ins.target)}; continue; }}")
-        else:
-            out.append(f"if ({val} {cmp}) {{ call_function(c, {hx(ins.target)}); return; }}")
+        taken = f"goto {target_label(ins.target)};" if ins.target in fn.insns else \
+                f"{{ call_function(c, {hx(ins.target)}); return; }}"
+        out.append(f"if ({val} {cmp}) {taken}")
         go(next_pc)
         return
     if k == "br":
@@ -282,6 +282,30 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
         go(next_pc)
         return
 
+    # ---- thread pointer and atomics ---------------------------------------
+    if k == "mrs_tpidr":
+        out.append(rs(ins.rd, "c->tpidr"))
+        go(next_pc)
+        return
+    if k == "msr_tpidr":
+        out.append(f"c->tpidr = {rg(ins.rd)};")
+        go(next_pc)
+        return
+    if k in ("ldxr", "ldaxr", "ldar"):
+        out.append(f"uint64_t v = c->read({rg(ins.rn, True)}, {ins.size});")
+        out.append(rs(ins.rd, f"a64::trunc_sf(v, {ins.sf})"))
+        go(next_pc)
+        return
+    if k in ("stxr", "stlxr"):
+        out.append(f"c->write({rg(ins.rn, True)}, {rg(ins.rd)}, {ins.size});")
+        out.append(rs(ins.rm, "0"))  # status: store succeeded
+        go(next_pc)
+        return
+    if k == "stlr":
+        out.append(f"c->write({rg(ins.rn, True)}, {rg(ins.rd)}, {ins.size});")
+        go(next_pc)
+        return
+
     # ---- memory -----------------------------------------------------------
     if k in ("ldst_u", "ldur", "ldst_pre", "ldst_post", "ldst_reg"):
         emit_mem_addr(ins, out)
@@ -341,27 +365,40 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str]) -> None:
 
 
 def emit_function(fn: Function) -> str:
+    """Emit one function as straight-line C++ with goto for internal branches."""
     lines: list[str] = []
     label = fn_label(fn.start)
     sym = f"  // symbol: {fn.name}" if fn.name else ""
     lines.append(f"// {label}{sym}")
     lines.append(f"static void {label}(a64::Context* c, uint64_t entry_pc) {{")
-    lines.append("    uint64_t pc = entry_pc;")
-    lines.append("    (void)pc;")
-    lines.append("    for (;;) {")
-    lines.append("        switch (pc) {")
+
+    # Labels are needed for the function start and every internal branch target.
+    targets = {fn.start}
+    for ins in fn.insns.values():
+        if ins.is_direct_branch and ins.target in fn.insns:
+            targets.add(ins.target)
+    entry_targets = sorted(t for t in targets if t != fn.start)
+    if entry_targets:
+        lines.append(f"    if (entry_pc != {hx(fn.start)}) {{")
+        lines.append("        switch (entry_pc) {")
+        for a in entry_targets:
+            lines.append(f"            case {hx(a)}: goto L_{a:X};")
+        lines.append("        default: return;")
+        lines.append("        }")
+        lines.append("    }")
+    lines.append(f"    goto L_{fn.start:X};")
+
     for addr in sorted(fn.insns):
         ins = fn.insns[addr]
-        next_pc = addr + 4
-        lines.append(f"        case {hx(addr)}: {{")
+        if addr in targets:
+            lines.append(f"L_{addr:X}:")
+        lines.append("    {")
         body: list[str] = []
-        emit_insn(fn, ins, next_pc, body)
+        emit_insn(fn, ins, addr + 4, body)
         for stmt in body:
-            lines.append("            " + stmt)
-        lines.append("        }")
-    lines.append("        default: return;")
-    lines.append("        }")
-    lines.append("    }")
+            lines.append("        " + stmt)
+        lines.append("    }")
+    lines.append("    (void)entry_pc;")
     lines.append("}")
     lines.append("")
     return "\n".join(lines)
@@ -424,6 +461,7 @@ def generate(analysis: Analysis, embed_image: bool = True, image_limit: int = 8 
 
     lines.append("struct FunctionEntry { uint64_t lo; uint64_t hi; uint64_t entry; "
                  "void (*fn)(a64::Context*, uint64_t); };")
+    lines.append("static const size_t kFunctionCount = " + str(len(funcs)) + ";")
     lines.append("static const FunctionEntry kFunctions[] = {")
     for fn in funcs:
         lines.append(f"    {{ {hx(fn.lo)}, {hx(fn.hi)}, {hx(fn.start)}, &{fn_label(fn.start)} }},")
@@ -448,11 +486,20 @@ def generate(analysis: Analysis, embed_image: bool = True, image_limit: int = 8 
     lines.append("}")
     lines.append("")
     lines.append("bool call_function(a64::Context* c, uint64_t addr) {")
-    lines.append("    for (size_t i = 0; i < kImportCount; ++i) {")
-    lines.append("        if (addr == kImports[i].addr) { c->call_import(addr, kImports[i].name); return true; }")
+    lines.append("    // Binary search in sorted tables: O(log n) per call.")
+    lines.append("    size_t ilo = 0, ihi = kImportCount;")
+    lines.append("    while (ilo < ihi) {")
+    lines.append("        size_t mid = (ilo + ihi) >> 1;")
+    lines.append("        if (addr < kImports[mid].addr) ihi = mid;")
+    lines.append("        else if (addr > kImports[mid].addr) ilo = mid + 1;")
+    lines.append("        else { c->call_import(addr, kImports[mid].name); return true; }")
     lines.append("    }")
-    lines.append("    for (const auto& f : kFunctions) {")
-    lines.append("        if (addr >= f.lo && addr < f.hi) { f.fn(c, addr); return true; }")
+    lines.append("    size_t lo = 0, hi = kFunctionCount;")
+    lines.append("    while (lo < hi) {")
+    lines.append("        size_t mid = (lo + hi) >> 1;")
+    lines.append("        if (addr < kFunctions[mid].lo) hi = mid;")
+    lines.append("        else if (addr >= kFunctions[mid].hi) lo = mid + 1;")
+    lines.append("        else { kFunctions[mid].fn(c, addr); return true; }")
     lines.append("    }")
     lines.append("    c->unimplemented_call(addr);")
     lines.append("    return false;")

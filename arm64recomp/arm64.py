@@ -255,6 +255,12 @@ def parse_insn(word: int, addr: int) -> Insn:
             return done("svc", "svc")
         return done("unsupported", "brk/system", False)
 
+    # ---- Thread pointer (TPIDR_EL0) ---------------------------------------
+    if (word & 0xFFFFFFE0) == 0xD53BD040:
+        return done("mrs_tpidr", "mrs")
+    if (word & 0xFFFFFFE0) == 0xD51BD040:
+        return done("msr_tpidr", "msr")
+
     if (word & 0xFFC00000) == 0xD5000000:
         if word == 0xD503201F or (word & 0xFFFFF01F) == 0xD503201F:
             return done("nop", "nop")
@@ -324,6 +330,39 @@ def parse_insn(word: int, addr: int) -> Insn:
         if opc == 2:
             i.sf = 1; i.size = 4; i.signed = True; return done("ldr_lit", "ldrsw")
         return done("unsupported", "prfm", False)
+
+    # ---- Load/store exclusive and acquire/release -------------------------
+    if (word & 0x3F000000) == 0x08000000:
+        sz = (word >> 30) & 3
+        o2 = (word >> 23) & 1
+        L = (word >> 22) & 1
+        o1 = (word >> 21) & 1
+        rs = (word >> 16) & 31
+        o0 = (word >> 15) & 1
+        rt2 = (word >> 10) & 31
+        if o1 != 0:
+            return done("unsupported", ".inst", False)  # CAS/CASP and others
+        if o2 == 0:
+            if rt2 != 31:
+                return done("unsupported", ".inst", False)
+            if L == 0 and o0 == 0:
+                kind = nm = "stxr"
+            elif L == 0 and o0 == 1:
+                kind = nm = "stlxr"
+            elif L == 1 and o0 == 0 and rs == 31:
+                kind = nm = "ldxr"
+            elif L == 1 and o0 == 1 and rs == 31:
+                kind = nm = "ldaxr"
+            else:
+                return done("unsupported", ".inst", False)
+        elif o2 == 1 and o0 == 1 and rs == 31 and rt2 == 31:
+            kind = nm = "ldar" if L else "stlr"
+        else:
+            return done("unsupported", ".inst", False)
+        i.size = 1 << sz
+        i.sf = 1 if sz == 3 else 0
+        i.rm = rs  # status register for stxr/stlxr
+        return done(kind, nm)
 
     # ---- Loads and stores -------------------------------------------------
     if ((word >> 27) & 7) == 7 and ((word >> 26) & 1) == 0:

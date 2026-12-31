@@ -154,10 +154,17 @@ Branches: `B`, `BL`, `B.cond`, `CBZ`, `CBNZ`, `TBZ`, `TBNZ`, `BR`, `BLR`, `RET`.
 Memory: `LDR`/`STR` (byte, halfword, word, doubleword, signed loads, unsigned
 offset, unscaled, pre/post-indexed, register offset), `LDR` literal, `LDP`/`STP`
 (offset, pre/post-indexed), `LDPSW`.
-System: `NOP`, hints and memory barriers (as no-ops), `SVC` (logged).
+System: `NOP`, hints and memory barriers (as no-ops), `SVC` (logged),
+`MRS`/`MSR` for `TPIDR_EL0` (thread pointer).
+Atomics: `LDXR`, `LDAXR`, `STXR`, `STLXR`, `LDAR`, `STLR` (single-threaded
+emulation; `STXR` always reports success).
 
-Not supported yet: NEON/SIMD and floating point, acquire/release atomics,
-exclusives, pointer authentication, `MRS`/`MSR`, and some system instructions.
+Generated code is emitted as straight-line C++ with `goto` for internal
+branches, and `call_function` uses binary search over sorted tables.
+
+Not supported yet: NEON/SIMD and floating point, CAS atomics, pointer
+authentication, other `MRS`/`MSR` system registers, and some system
+instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap

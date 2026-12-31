@@ -200,6 +200,11 @@ The command prints a summary. Look at the warnings. They list instructions that
 are not supported yet. At runtime those instructions print a message and are
 skipped.
 
+The generated C++ uses straight-line code per function. A branch inside the
+function becomes a `goto` label, not a dispatch loop. Branches to other
+functions go through `call_function`, which uses binary search in the sorted
+function table.
+
 Options:
 
 - `--no-image`: do not embed the ELF data segments in the C++ file. Use this for
@@ -306,6 +311,9 @@ Useful things to remember:
   run. They need host stubs.
 - Indirect branches that use switch tables are not resolved yet.
 - NEON/SIMD and floating-point instructions are not supported yet.
+- Atomics (`LDXR`/`STXR`/`LDAR`/`STLR`) run as plain loads and stores. `STXR`
+  always reports success. This is enough for single-threaded game code, not for
+  real threads.
 
 ## 9. Run the tests
 

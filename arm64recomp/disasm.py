@@ -68,6 +68,17 @@ def disasm(ins: Insn) -> str:
     if k == "ret":
         return "ret" if ins.rn == 30 else f"ret {gpr(ins.rn, 1)}"
 
+    if k == "mrs_tpidr":
+        return f"mrs {gpr(ins.rd, 1)}, tpidr_el0"
+    if k == "msr_tpidr":
+        return f"msr tpidr_el0, {gpr(ins.rd, 1)}"
+    if k in ("ldxr", "ldaxr", "ldar"):
+        return f"{k} {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
+    if k in ("stxr", "stlxr"):
+        return f"{k} w{ins.rm}, {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
+    if k == "stlr":
+        return f"stlr {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
+
     if k in ("ldp", "stp", "ldpsw"):
         name = ins.name
         pair = f"{gpr(ins.rd, ins.sf if name != 'ldpsw' else 1)}, {gpr(ins.rt2, ins.sf if name != 'ldpsw' else 1)}"

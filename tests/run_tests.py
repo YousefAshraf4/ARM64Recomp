@@ -299,6 +299,18 @@ def build_libso() -> bytes:
     put(0x10A4, 0xF9408211)
     put(0x10A8, 0x91008210)
     put(0x10AC, 0xD61F0220)
+    # tpidr_copy: msr tpidr_el0, x0 ; mrs x1, tpidr_el0 ; ret
+    put(0x10C0, 0xD51BD040)
+    put(0x10C4, 0xD53BD041)
+    put(0x10C8, RET)
+    # atomics_ld: ldxr w0, [x1] ; stlr w0, [x2] ; ldar w0, [x2] ; ret
+    put(0x10D0, 0x885F7C20)
+    put(0x10D4, 0x889FFC40)
+    put(0x10D8, 0x88DFFC40)
+    put(0x10DC, RET)
+    # atomics_st: stxr w3, w0, [x1] ; ret
+    put(0x10E0, 0x88037C20)
+    put(0x10E4, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -325,6 +337,9 @@ def build_libso() -> bytes:
     i_shr = dstr("shr1")
     i_caller = dstr("caller")
     i_mulhi = dstr("mulhi")
+    i_tpidr = dstr("tpidr_copy")
+    i_atom_ld = dstr("atomics_ld")
+    i_atom_st = dstr("atomics_st")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -337,6 +352,9 @@ def build_libso() -> bytes:
     dynsym += sym(i_shr, 0x12, 1, 0x1040, 8)
     dynsym += sym(i_caller, 0x12, 1, 0x1050, 0x18)
     dynsym += sym(i_mulhi, 0x12, 1, 0x1070, 8)
+    dynsym += sym(i_tpidr, 0x12, 1, 0x10C0, 12)
+    dynsym += sym(i_atom_ld, 0x12, 1, 0x10D0, 16)
+    dynsym += sym(i_atom_st, 0x12, 1, 0x10E0, 8)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -525,6 +543,36 @@ int main() {
         CHECK(ok);
         CHECK(c.unsupported == 0);
     }
+    {
+        // msr/mrs TPIDR_EL0
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 0x123456789ABCDEF0ULL;
+        arm64recomp::call_function(&c, 0x10C0);
+        CHECK(c.tpidr == 0x123456789ABCDEF0ULL);
+        CHECK(c.x[1] == 0x123456789ABCDEF0ULL);
+    }
+    {
+        // ldxr / stlr / ldar
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.write(0x60000, 0x11223344ULL, 4);
+        c.x[1] = 0x60000; c.x[2] = 0x60010;
+        arm64recomp::call_function(&c, 0x10D0);
+        CHECK((uint32_t)c.x[0] == 0x11223344u);
+        CHECK((uint32_t)c.read(0x60010, 4) == 0x11223344u);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // stxr returns status 0 and writes the value
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 0x55667788ULL; c.x[1] = 0x61000; c.x[3] = 99;
+        arm64recomp::call_function(&c, 0x10E0);
+        CHECK((uint32_t)c.x[3] == 0u);
+        CHECK((uint32_t)c.read(0x61000, 4) == 0x55667788u);
+        CHECK(c.unsupported == 0);
+    }
     if (failures == 0) std::printf("HARNESS OK\n");
     return failures ? 1 : 0;
 }
@@ -609,6 +657,13 @@ def main() -> int:
     assert "ubfm w0, w1, #1, #31" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "mulhi")
     assert "umulh x0, x0, x1" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "atomics_ld")
+    assert "ldxr w0, [x1]" in r.stdout and "stlr w0, [x2]" in r.stdout, r.stdout
+    assert "ldar w0, [x2]" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "atomics_st")
+    assert "stxr w3, w0, [x1]" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "tpidr_copy")
+    assert "msr tpidr_el0, x0" in r.stdout and "mrs x1, tpidr_el0" in r.stdout, r.stdout
     print("PASS disasm")
 
     gen_dir = tmp / "gen"
@@ -616,8 +671,10 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 6 functions" in r.stdout, r.stdout
+    assert "Recompiled 9 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
+    gen_text = out_cpp.read_text(encoding="utf-8")
+    assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
     (gen_dir / "main.cpp").write_text(HARNESS)
     exe = gen_dir / ("test.exe" if os.name == "nt" else "test")
     cc = find_compiler()
