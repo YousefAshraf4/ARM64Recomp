@@ -50,11 +50,11 @@ Run directly from the repository.
 On Windows (Command Prompt or PowerShell):
 
 ```bat
-arm64recomp.cmd info game.apk
-arm64recomp.cmd manifest game.apk -o manifest.xml
-arm64recomp.cmd libs game.apk
-arm64recomp.cmd dex game.apk --verbose
-arm64recomp.cmd dex game.apk --methods native
+.\arm64recomp.cmd info game.apk
+.\arm64recomp.cmd manifest game.apk -o manifest.xml
+.\arm64recomp.cmd libs game.apk
+.\arm64recomp.cmd dex game.apk --verbose
+.\arm64recomp.cmd dex game.apk --methods native
 ```
 
 `arm64recomp.cmd` finds Python and runs the tool. You can also use
