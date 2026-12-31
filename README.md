@@ -32,6 +32,8 @@ into C++ that can be compiled for a native PC port.
 - **Honest reporting**: unsupported instructions are reported as warnings and
   log once at runtime instead of failing silently.
 
+See [GUIDE.md](GUIDE.md) for a step-by-step guide with Windows and Linux examples.
+
 ## Requirements
 
 - Python 3.10 or newer (standard library only, no packages to install).
@@ -184,6 +186,8 @@ runtime/
   arm64_runtime.hpp   runtime used by generated C++ ports
 tests/
   run_tests.py   builds a synthetic APK/ARM64 library and checks everything
+GUIDE.md         step-by-step user guide for Windows, Linux and macOS
+arm64recomp.cmd  Windows launcher script
 ```
 
 ## Tests
