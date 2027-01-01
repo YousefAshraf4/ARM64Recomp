@@ -39,7 +39,10 @@ class Analysis:
 
     def function_at(self, addr: int) -> Function | None:
         import bisect
-        starts = sorted(self.functions)
+        starts = getattr(self, "_starts", None)
+        if starts is None:
+            starts = sorted(self.functions)
+            self._starts = starts
         idx = bisect.bisect_right(starts, addr) - 1
         if idx < 0:
             return None
