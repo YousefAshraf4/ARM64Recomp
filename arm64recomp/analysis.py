@@ -59,10 +59,11 @@ class Analysis:
                 return None
             return self.functions.get(addr) or self.function_at(addr)
         low = spec.lower()
-        for fn in self.sorted_functions():
+        ordered = self.sorted_functions()
+        for fn in ordered:
             if fn.name.lower() == low:
                 return fn
-        for fn in self.sorted_functions():
+        for fn in ordered:
             if low in fn.name.lower():
                 return fn
         return None
