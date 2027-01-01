@@ -434,9 +434,15 @@ class Elf64:
         return bytes(out)
 
     def read32(self, vaddr: int) -> int | None:
-        if self.segment_for(vaddr) is None:
+        seg = self.segment_for(vaddr)
+        if seg is None:
             return None
-        return struct.unpack("<I", self.read(vaddr, 4))[0]
+        delta = vaddr - seg.vaddr
+        if delta + 4 > len(seg.data):
+            # Keep the old behavior for bytes that are only in memory, not file.
+            data = self.read(vaddr, 4)
+            return struct.unpack("<I", data)[0]
+        return struct.unpack("<I", seg.data[delta:delta + 4])[0]
 
     def segment_for(self, vaddr: int) -> Segment | None:
         import bisect
