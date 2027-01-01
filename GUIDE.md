@@ -364,9 +364,10 @@ Useful things to remember:
   (`SADDLP`/`UADDLP`/`SADALP`/`UADALP`), and `FADD`/`FMUL`/`FMLA`/`FMAX`/`FMIN`/`SCVTF`/`FRINT*`,
   pairwise `FADDP`/`FMAXP`/`FMINP`/`FMAXNMP`/`FMINNMP`, across reductions
   `FMAXV`/`FMINV`/`FMAXNMV`/`FMINNMV`, and `FCVTN`/`FCVTL` for single/double.
-  Some vector instructions are still missing (rounding halving, half
-  precision, dot product by element, complex arithmetic, table lookup by
-  element); they are reported as warnings.
+  Some vector instructions are still missing (half precision, cryptography);
+  they are reported as warnings. Table lookup (`TBL`/`TBX`), dot products
+  (`SDOT`/`UDOT`, including by element), and complex arithmetic (`FCADD`/
+  `FCMLA`) are supported.
 - Atomics (`LDXR`/`STXR`/`LDAR`/`STLR` and LSE `CAS`/`LDADD`/`SWP`) run as
   plain loads and stores. `STXR` always reports success. This is enough for
   single-threaded game code, not for real threads.
