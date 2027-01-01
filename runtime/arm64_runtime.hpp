@@ -106,7 +106,22 @@ struct Context {
             return v;
         }
         uint64_t v = 0;
-        for (unsigned i = 0; i < bytes; ++i) v |= (uint64_t)read8(a + i) << (8 * i);
+        unsigned done = 0;
+        while (done < bytes) {
+            uint64_t cur = a + done;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            unsigned chunk = bytes - done;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            const uint8_t* p = page(cur) + off;
+            if (kLittleEndian && chunk <= 8) {
+                uint64_t part = 0;
+                std::memcpy(&part, p, chunk);
+                v |= part << (8 * done);
+            } else {
+                for (unsigned i = 0; i < chunk; ++i) v |= (uint64_t)p[i] << (8 * (done + i));
+            }
+            done += chunk;
+        }
         return v;
     }
     inline void write(uint64_t a, uint64_t v, unsigned bytes) {
@@ -120,7 +135,21 @@ struct Context {
             for (unsigned i = 0; i < bytes; ++i) p[i] = (uint8_t)(v >> (8 * i));
             return;
         }
-        for (unsigned i = 0; i < bytes; ++i) write8(a + i, (uint8_t)(v >> (8 * i)));
+        unsigned done = 0;
+        while (done < bytes) {
+            uint64_t cur = a + done;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            unsigned chunk = bytes - done;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            uint8_t* p = page(cur) + off;
+            if (kLittleEndian && chunk <= 8) {
+                uint64_t part = v >> (8 * done);
+                std::memcpy(p, &part, chunk);
+            } else {
+                for (unsigned i = 0; i < chunk; ++i) p[i] = (uint8_t)(v >> (8 * (done + i)));
+            }
+            done += chunk;
+        }
     }
     inline void map_range(uint64_t addr, const uint8_t* data, size_t len) {
         size_t i = 0;
