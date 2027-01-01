@@ -337,9 +337,13 @@ Useful things to remember:
   single structure), `DUP`, `INS`, `UMOV`, `MOVI`, arithmetic, compares,
   `SMAX`/`SMIN`, logical, shifts, reductions, permutes (`ZIP`/`UZP`/`TRN`/
   `EXT`), pairwise `ADDP`, narrowing and widening (`XTN`, `SHRN`, `SADDL`,
-  `SMULL`, ...), and `FADD`/`FMUL`/`FMLA`/`FMAX`/`FMIN`/`SCVTF`/`FRINT*` and
-  other vector float ops. Some vector instructions are still missing
-  (saturating arithmetic, half precision); they are reported as warnings.
+  `SMULL`, ...), saturating arithmetic (`SQADD`/`UQADD`/`SQSUB`/`UQSUB`,
+  `SQABS`/`SQNEG`/`SUQADD`/`USQADD`, `SQXTN`/`UQXTN`/`SQXTUN`, `SABD`/`UABD`/
+  `SABA`/`UABA`), and `FADD`/`FMUL`/`FMLA`/`FMAX`/`FMIN`/`SCVTF`/`FRINT*`,
+  pairwise `FADDP`/`FMAXP`/`FMINP`/`FMAXNMP`/`FMINNMP`, across reductions
+  `FMAXV`/`FMINV`/`FMAXNMV`/`FMINNMV`, and `FCVTN`/`FCVTL` for single/double.
+  Some vector instructions are still missing (rounding halving, half
+  precision, dot product); they are reported as warnings.
 - Atomics (`LDXR`/`STXR`/`LDAR`/`STLR` and LSE `CAS`/`LDADD`/`SWP`) run as
   plain loads and stores. `STXR` always reports success. This is enough for
   single-threaded game code, not for real threads.

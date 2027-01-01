@@ -201,7 +201,7 @@ def disasm(ins: Insn) -> str:
         if k == "vec_fp_minmax":
             return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}"
-    if k in ("vec_xtn", "vec_shrn"):
+    if k in ("vec_xtn", "vec_shrn", "vec_satnarrow"):
         nl = _lane_type(ins.size)
         wl = _lane_type(ins.size * 2)
         dc = (64 << (1 if ins.option else 0)) // ins.size
@@ -218,6 +218,19 @@ def disasm(ins: Insn) -> str:
         if ins.name in ("saddw", "uaddw", "ssubw", "usubw"):
             return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{dc}{wl}, v{ins.rm}.{nc}{nl}"
         return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{nc}{nl}, v{ins.rm}.{nc}{nl}"
+    if k in ("vec_sat_bin", "vec_abd", "vec_fp_pair"):
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k == "vec_fp_across":
+        return f"{ins.name} s{ins.rd}, v{ins.rn}.4s"
+    if k == "vec_fcvtn":
+        if ins.option:
+            return f"fcvtn2 v{ins.rd}.4s, v{ins.rn}.2d"
+        return f"fcvtn v{ins.rd}.2s, v{ins.rn}.2d"
+    if k == "vec_fcvtl":
+        if ins.option:
+            return f"fcvtl2 v{ins.rd}.2d, v{ins.rn}.4s"
+        return f"fcvtl v{ins.rd}.2d, v{ins.rn}.2s"
     if k == "vec_ldst_multi":
         t = _vec_type(ins.size, ins.option)
         regs = ", ".join(f"v{(ins.rd + i) % 32}.{t}" for i in range(ins.nregs))

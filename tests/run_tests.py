@@ -555,6 +555,68 @@ def build_libso() -> bytes:
     put(0x154C, 0x3C81052A)              # str q10, [x9], #16
     put(0x1550, 0x3C81052B)              # str q11, [x9], #16
     put(0x1554, RET)
+    # vec_sat at 0x1560: saturating add/sub, suqadd/usqadd, narrow, abd/saba, abs/neg
+    put(0x1560, 0x3DC00060)              # ldr q0, [x3]
+    put(0x1564, 0x3DC00081)              # ldr q1, [x4]
+    put(0x1568, 0x4EA10C02)              # sqadd v2.4s, v0.4s, v1.4s
+    put(0x156C, 0x6EA10C03)              # uqadd v3.4s, v0.4s, v1.4s
+    put(0x1570, 0x4EA12C04)              # sqsub v4.4s, v0.4s, v1.4s
+    put(0x1574, 0x6EA12C05)              # uqsub v5.4s, v0.4s, v1.4s
+    put(0x1578, 0x4EA03806)              # suqadd v6.4s, v0.4s
+    put(0x157C, 0x6EA03807)              # usqadd v7.4s, v0.4s
+    put(0x1580, 0x0E614808)              # sqxtn v8.4h, v0.4s
+    put(0x1584, 0x2E614809)              # uqxtn v9.4h, v0.4s
+    put(0x1588, 0x2E61280A)              # sqxtun v10.4h, v0.4s
+    put(0x158C, 0x4E61480B)              # sqxtn2 v11.8h, v0.4s
+    put(0x1590, 0x4EA1740C)              # sabd v12.4s, v0.4s, v1.4s
+    put(0x1594, 0x6EA1740D)              # uabd v13.4s, v0.4s, v1.4s
+    put(0x1598, 0x4EA17C0E)              # saba v14.4s, v0.4s, v1.4s
+    put(0x159C, 0x6EA17C0F)              # uaba v15.4s, v0.4s, v1.4s
+    put(0x15A0, 0x4EA07810)              # sqabs v16.4s, v0.4s
+    put(0x15A4, 0x6EA07811)              # sqneg v17.4s, v0.4s
+    put(0x15A8, 0x3C810522)              # str q2, [x9], #16
+    put(0x15AC, 0x3C810523)              # str q3, [x9], #16
+    put(0x15B0, 0x3C810524)              # str q4, [x9], #16
+    put(0x15B4, 0x3C810525)              # str q5, [x9], #16
+    put(0x15B8, 0x3C810526)              # str q6, [x9], #16
+    put(0x15BC, 0x3C810527)              # str q7, [x9], #16
+    put(0x15C0, 0x3C810528)              # str q8, [x9], #16
+    put(0x15C4, 0x3C810529)              # str q9, [x9], #16
+    put(0x15C8, 0x3C81052A)              # str q10, [x9], #16
+    put(0x15CC, 0x3C81052B)              # str q11, [x9], #16
+    put(0x15D0, 0x3C81052C)              # str q12, [x9], #16
+    put(0x15D4, 0x3C81052D)              # str q13, [x9], #16
+    put(0x15D8, 0x3C81052E)              # str q14, [x9], #16
+    put(0x15DC, 0x3C81052F)              # str q15, [x9], #16
+    put(0x15E0, 0x3C810530)              # str q16, [x9], #16
+    put(0x15E4, 0x3C810531)              # str q17, [x9], #16
+    put(0x15E8, RET)
+    # vec_fpreduce at 0x1600: FP pairwise, across reductions, FCVTN/FCVTL
+    put(0x1600, 0x3DC00060)              # ldr q0, [x3]
+    put(0x1604, 0x3DC00081)              # ldr q1, [x4]
+    put(0x1608, 0x3DC000A2)              # ldr q2, [x5]
+    put(0x160C, 0x6E21D403)              # faddp v3.4s, v0.4s, v1.4s
+    put(0x1610, 0x6E21F404)              # fmaxp v4.4s, v0.4s, v1.4s
+    put(0x1614, 0x6EA1F405)              # fminp v5.4s, v0.4s, v1.4s
+    put(0x1618, 0x6E21C406)              # fmaxnmp v6.4s, v0.4s, v1.4s
+    put(0x161C, 0x6EA1C407)              # fminnmp v7.4s, v0.4s, v1.4s
+    put(0x1620, 0x6E30F808)              # fmaxv s8, v0.4s
+    put(0x1624, 0x6EB0F809)              # fminv s9, v0.4s
+    put(0x1628, 0x6E30C82A)              # fmaxnmv s10, v1.4s
+    put(0x162C, 0x6EB0C82B)              # fminnmv s11, v1.4s
+    put(0x1630, 0x0E61684C)              # fcvtn v12.2s, v2.2d
+    put(0x1634, 0x4E61684C)              # fcvtn2 v12.4s, v2.2d
+    put(0x1638, 0x0E61798D)              # fcvtl v13.2d, v12.2s
+    put(0x163C, 0x4E61798E)              # fcvtl2 v14.2d, v12.4s
+    put(0x1640, 0x3C810523)              # str q3, [x9], #16
+    put(0x1644, 0x3C810524)              # str q4, [x9], #16
+    put(0x1648, 0x3C810525)              # str q5, [x9], #16
+    put(0x164C, 0x3C810526)              # str q6, [x9], #16
+    put(0x1650, 0x3C810527)              # str q7, [x9], #16
+    put(0x1654, 0x3C81052C)              # str q12, [x9], #16
+    put(0x1658, 0x3C81052D)              # str q13, [x9], #16
+    put(0x165C, 0x3C81052E)              # str q14, [x9], #16
+    put(0x1660, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -605,6 +667,8 @@ def build_libso() -> bytes:
     i_vmem = dstr("vec_mem")
     i_vcvt = dstr("vec_cvt")
     i_vwiden = dstr("vec_widen")
+    i_vsat = dstr("vec_sat")
+    i_vfpreduce = dstr("vec_fpreduce")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -641,6 +705,8 @@ def build_libso() -> bytes:
     dynsym += sym(i_vmem, 0x12, 1, 0x13E0, 0x28)
     dynsym += sym(i_vcvt, 0x12, 1, 0x1420, 0xA4)
     dynsym += sym(i_vwiden, 0x12, 1, 0x14E0, 0x78)
+    dynsym += sym(i_vsat, 0x12, 1, 0x1560, 0x8C)
+    dynsym += sym(i_vfpreduce, 0x12, 1, 0x1600, 0x64)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -772,6 +838,7 @@ bool call_function(a64::Context* c, uint64_t addr);
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL: %s (line %d)\n", #cond, __LINE__); ++failures; } } while (0)
+static uint64_t pk(uint32_t lo, uint32_t hi) { return ((uint64_t)hi << 32) | lo; }
 
 int main() {
     {
@@ -1233,6 +1300,94 @@ int main() {
         CHECK((c.x[2] & 0xFFFFFFFFULL) == 0xF0000000ULL);
     }
     {
+        // saturating vector arithmetic, abs-diff and accumulation
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        const uint32_t a[4] = {0x7FFFFFF0u, 0xFFFFFF9Cu, 50u, 0x80000000u};
+        const uint32_t b[4] = {100u, 0xFFFFFF38u, 0x7FFFFFFFu, 0xFFFFFFFFu};
+        for (int i = 0; i < 4; ++i) {
+            c.write(0x30000 + i * 4, a[i], 4);
+            c.write(0x30010 + i * 4, b[i], 4);
+        }
+        c.x[3] = 0x30000; c.x[4] = 0x30010; c.x[9] = 0x31000;
+        c.v[6] = pk(0x7FFFFF00u, 0xFFFFFF38u);
+        c.vhi[6] = pk(0u, 0x7FFFFFFFu);
+        c.v[7] = pk(0u, 0xFFFFFF9Cu);
+        c.vhi[7] = pk(0xFFFFFFF0u, 20u);
+        c.v[14] = 0x000000140000000AULL; c.vhi[14] = 0x000000280000001EULL;
+        c.v[15] = 0x000000140000000AULL; c.vhi[15] = 0x000000280000001EULL;
+        arm64recomp::call_function(&c, 0x1560);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x31000, 8) == pk(0x7FFFFFFFu, 0xFFFFFED4u));
+        CHECK(c.read(0x31008, 8) == pk(0x7FFFFFFFu, 0x80000000u));  // sqadd
+        CHECK(c.read(0x31010, 8) == pk(0x80000054u, 0xFFFFFFFFu));
+        CHECK(c.read(0x31018, 8) == pk(0x80000031u, 0xFFFFFFFFu));  // uqadd
+        CHECK(c.read(0x31020, 8) == pk(0x7FFFFF8Cu, 100u));
+        CHECK(c.read(0x31028, 8) == pk(0x80000033u, 0x80000001u));  // sqsub
+        CHECK(c.read(0x31030, 8) == pk(0x7FFFFF8Cu, 100u));
+        CHECK(c.read(0x31038, 8) == 0ULL);  // uqsub
+        CHECK(c.read(0x31040, 8) == pk(0x7FFFFFFFu, 0x7FFFFFFFu));
+        CHECK(c.read(0x31048, 8) == pk(50u, 0x7FFFFFFFu));  // suqadd
+        CHECK(c.read(0x31050, 8) == pk(0x7FFFFFF0u, 0xFFFFFF38u));
+        CHECK(c.read(0x31058, 8) == pk(0xFFFFFFFFu, 0u));  // usqadd
+        CHECK(c.read(0x31060, 8) == 0x80000032FF9C7FFFULL);
+        CHECK(c.read(0x31068, 8) == 0ULL);  // sqxtn
+        CHECK(c.read(0x31070, 8) == 0xFFFF0032FFFFFFFFULL);
+        CHECK(c.read(0x31078, 8) == 0ULL);  // uqxtn
+        CHECK(c.read(0x31080, 8) == 0x000000320000FFFFULL);
+        CHECK(c.read(0x31088, 8) == 0ULL);  // sqxtun
+        CHECK(c.read(0x31090, 8) == 0ULL);
+        CHECK(c.read(0x31098, 8) == 0x80000032FF9C7FFFULL);  // sqxtn2
+        CHECK(c.read(0x310A0, 8) == pk(0x7FFFFF8Cu, 100u));
+        CHECK(c.read(0x310A8, 8) == pk(0x7FFFFFCDu, 0x7FFFFFFFu));  // sabd
+        CHECK(c.read(0x310B0, 8) == pk(0x7FFFFF8Cu, 100u));
+        CHECK(c.read(0x310B8, 8) == pk(0x7FFFFFCDu, 0x7FFFFFFFu));  // uabd
+        CHECK(c.read(0x310C0, 8) == pk(0x7FFFFF96u, 0x78u));
+        CHECK(c.read(0x310C8, 8) == pk(0x7FFFFFEBu, 0x80000027u));  // saba
+        CHECK(c.read(0x310D0, 8) == pk(0x7FFFFF96u, 0x78u));
+        CHECK(c.read(0x310D8, 8) == pk(0x7FFFFFEBu, 0x80000027u));  // uaba
+        CHECK(c.read(0x310E0, 8) == pk(0x7FFFFFF0u, 100u));
+        CHECK(c.read(0x310E8, 8) == pk(50u, 0x7FFFFFFFu));  // sqabs
+        CHECK(c.read(0x310F0, 8) == pk(0x80000010u, 100u));
+        CHECK(c.read(0x310F8, 8) == pk(0xFFFFFFCEu, 0x7FFFFFFFu));  // sqneg
+    }
+    {
+        // FP pairwise, across reductions and FCVTN/FCVTL
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        const uint32_t f0[4] = {0x3F800000u, 0x40800000u, 0xC0000000u, 0x41000000u};
+        const uint32_t f1[4] = {0xC0400000u, 0x40000000u, 0x40A00000u, 0x3F000000u};
+        for (int i = 0; i < 4; ++i) {
+            c.write(0x32000 + i * 4, f0[i], 4);
+            c.write(0x32010 + i * 4, f1[i], 4);
+        }
+        c.write(0x32020, 0x400C000000000000ULL, 8);
+        c.write(0x32028, 0xC002000000000000ULL, 8);
+        c.x[3] = 0x32000; c.x[4] = 0x32010; c.x[5] = 0x32020; c.x[9] = 0x33000;
+        arm64recomp::call_function(&c, 0x1600);
+        CHECK(c.unsupported == 0);
+        CHECK((uint32_t)c.v[8] == 0x41000000u);
+        CHECK((uint32_t)c.v[9] == 0xC0000000u);
+        CHECK((uint32_t)c.v[10] == 0x40A00000u);
+        CHECK((uint32_t)c.v[11] == 0xC0400000u);  // fmaxv/fminv/fmaxnmv/fminnmv
+        CHECK(c.read(0x33000, 8) == pk(0x40A00000u, 0x40C00000u));
+        CHECK(c.read(0x33008, 8) == pk(0xBF800000u, 0x40B00000u));  // faddp
+        CHECK(c.read(0x33010, 8) == pk(0x40800000u, 0x41000000u));
+        CHECK(c.read(0x33018, 8) == pk(0x40000000u, 0x40A00000u));  // fmaxp
+        CHECK(c.read(0x33020, 8) == pk(0x3F800000u, 0xC0000000u));
+        CHECK(c.read(0x33028, 8) == pk(0xC0400000u, 0x3F000000u));  // fminp
+        CHECK(c.read(0x33030, 8) == pk(0x40800000u, 0x41000000u));
+        CHECK(c.read(0x33038, 8) == pk(0x40000000u, 0x40A00000u));  // fmaxnmp
+        CHECK(c.read(0x33040, 8) == pk(0x3F800000u, 0xC0000000u));
+        CHECK(c.read(0x33048, 8) == pk(0xC0400000u, 0x3F000000u));  // fminnmp
+        CHECK(c.read(0x33050, 8) == 0xC010000040600000ULL);
+        CHECK(c.read(0x33058, 8) == 0xC010000040600000ULL);  // fcvtn/fcvtn2
+        CHECK(c.read(0x33060, 8) == 0x400C000000000000ULL);
+        CHECK(c.read(0x33068, 8) == 0xC002000000000000ULL);  // fcvtl
+        CHECK(c.read(0x33070, 8) == 0x400C000000000000ULL);
+        CHECK(c.read(0x33078, 8) == 0xC002000000000000ULL);  // fcvtl2
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -1442,6 +1597,23 @@ def main() -> int:
                  "fcsel d22, d20, d21, eq", "fcsel d23, d20, d21, ne",
                  "fccmp d20, d21, #0xf, eq"]:
         assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_sat")
+    for line in ["sqadd v2.4s, v0.4s, v1.4s", "uqadd v3.4s, v0.4s, v1.4s",
+                 "sqsub v4.4s, v0.4s, v1.4s", "uqsub v5.4s, v0.4s, v1.4s",
+                 "suqadd v6.4s, v0.4s", "usqadd v7.4s, v0.4s",
+                 "sqxtn v8.4h, v0.4s", "uqxtn v9.4h, v0.4s", "sqxtun v10.4h, v0.4s",
+                 "sqxtn2 v11.8h, v0.4s", "sabd v12.4s, v0.4s, v1.4s",
+                 "uabd v13.4s, v0.4s, v1.4s", "saba v14.4s, v0.4s, v1.4s",
+                 "uaba v15.4s, v0.4s, v1.4s", "sqabs v16.4s, v0.4s", "sqneg v17.4s, v0.4s"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_fpreduce")
+    for line in ["faddp v3.4s, v0.4s, v1.4s", "fmaxp v4.4s, v0.4s, v1.4s",
+                 "fminp v5.4s, v0.4s, v1.4s", "fmaxnmp v6.4s, v0.4s, v1.4s",
+                 "fminnmp v7.4s, v0.4s, v1.4s", "fmaxv s8, v0.4s", "fminv s9, v0.4s",
+                 "fmaxnmv s10, v1.4s", "fminnmv s11, v1.4s",
+                 "fcvtn v12.2s, v2.2d", "fcvtn2 v12.4s, v2.2d",
+                 "fcvtl v13.2d, v12.2s", "fcvtl2 v14.2d, v12.4s"]:
+        assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -1455,7 +1627,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 29 functions" in r.stdout, r.stdout
+    assert "Recompiled 31 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"

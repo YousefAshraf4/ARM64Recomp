@@ -543,6 +543,8 @@ def parse_insn(word: int, addr: int) -> Insn:
         0x0E20E400: "fcmeq", 0x2E20E400: "fcmge", 0x2EA0E400: "fcmgt",
         0x0E20F400: "fmax", 0x0EA0F400: "fmin",
         0x0E20C400: "fmaxnm", 0x0EA0C400: "fminnm",
+        0x2E20D400: "faddp", 0x2E20F400: "fmaxp", 0x2EA0F400: "fminp",
+        0x2E20C400: "fmaxnmp", 0x2EA0C400: "fminnmp",
     }.get(word & 0xBFA0FC00)
     if fp3_names:
         sz = (word >> 22) & 1
@@ -558,6 +560,8 @@ def parse_insn(word: int, addr: int) -> Insn:
             kname = "vec_fp_cmp"
         elif fp3_names in ("fmax", "fmin", "fmaxnm", "fminnm"):
             kname = "vec_fp_minmax"
+        elif fp3_names in ("faddp", "fmaxp", "fminp", "fmaxnmp", "fminnmp"):
+            kname = "vec_fp_pair"
         else:
             kname = "vec_fp_bin"
         return done(kname, fp3_names)
@@ -597,6 +601,57 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rd = word & 31
         i.rn = (word >> 5) & 31
         return done("vec_fp_cvt_int" if fp_rk in ("scvtf", "ucvtf") else "vec_fp_rint", fp_rk)
+
+    # ---- FP: vector across reductions (FMAXV/FMINV/FMAXNMV/FMINNMV) ------
+    if (word & 0xFFFFFC00) in (0x6E30C800, 0x6EB0C800, 0x6E30F800, 0x6EB0F800):
+        ac_names = {0x6E30C800: "fmaxnmv", 0x6EB0C800: "fminnmv",
+                    0x6E30F800: "fmaxv", 0x6EB0F800: "fminv"}[word & 0xFFFFFC00]
+        i.size = 32
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_fp_across", ac_names)
+
+    # ---- FP: vector FCVTN/FCVTL (single <-> double) ----------------------
+    if (word & 0xBFBFFC00) in (0x0E216800, 0x0E217800):
+        if ((word >> 22) & 1) == 0:
+            return done("unsupported", ".inst", False)
+        q = (word >> 30) & 1
+        i.size = 32
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        is_l = (word & 0xBFBFFC00) == 0x0E217800
+        return done("vec_fcvtl" if is_l else "vec_fcvtn", "fcvtl" if is_l else "fcvtn")
+
+    # ---- NEON: saturating add/sub (three-same) ---------------------------
+    sat3 = {0x0E200C00: "sqadd", 0x2E200C00: "uqadd",
+            0x0E202C00: "sqsub", 0x2E202C00: "uqsub"}.get(word & 0xBF20FC00)
+    if sat3:
+        size = (word >> 22) & 3
+        q = (word >> 30) & 1
+        if size == 3 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_sat_bin", sat3)
+
+    # ---- NEON: absolute difference and accumulate (three-same) -----------
+    abd = {0x0E207400: "sabd", 0x2E207400: "uabd",
+           0x0E207C00: "saba", 0x2E207C00: "uaba"}.get(word & 0xBF20FC00)
+    if abd:
+        size = (word >> 22) & 3
+        q = (word >> 30) & 1
+        if size == 3 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_abd", abd)
 
     # ---- NEON: widening three-different arithmetic -------------------------
     widen = {
@@ -682,6 +737,9 @@ def parse_insn(word: int, addr: int) -> Insn:
             (0, 8): "cmgt_zero", (1, 8): "cmge_zero", (0, 9): "cmeq_zero",
             (1, 9): "cmle_zero", (0, 10): "cmlt_zero",
             (0, 11): "abs", (1, 11): "neg", (0, 18): "xtn",
+            (0, 7): "sqabs", (1, 7): "sqneg",
+            (0, 3): "suqadd", (1, 3): "usqadd",
+            (0, 20): "sqxtn", (1, 20): "uqxtn", (1, 18): "sqxtun",
         }.get((u, op))
         if names is None:
             return done("unsupported", ".inst", False)
@@ -693,6 +751,14 @@ def parse_insn(word: int, addr: int) -> Insn:
             i.rd = word & 31
             i.rn = (word >> 5) & 31
             return done("vec_xtn", "xtn")
+        if names in ("sqxtn", "uqxtn", "sqxtun"):
+            if sz == 3:
+                return done("unsupported", ".inst", False)
+            i.size = 8 << sz
+            i.option = q
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            return done("vec_satnarrow", names)
         if names == "rev64" and sz == 3:
             return done("unsupported", ".inst", False)
         if names == "rev32" and sz >= 2:

@@ -189,10 +189,13 @@ element), `INS` (general), `UMOV`;
 `MLS`, `SMAX`/`SMIN`/`UMAX`/`UMIN`, compares (`CMEQ`/`CMGT`/`CMGE`/`CMHI`/
 `CMHS`/`CMTST`), logical (`AND`/`BIC`/`ORR`/`ORN`/`EOR`/`BSL`/`BIT`/`BIF`),
 two-register misc (`NOT`/`CNT`/`REV64`/`REV32`/`REV16`/`CLS`/`CLZ`/`ABS`/
-`NEG` and compares with zero), shifts by immediate (`SHL`/`SSHR`/`USHR`),
+`NEG`/`SQABS`/`SQNEG`/`SUQADD`/`USQADD` and compares with zero), shifts by
+immediate (`SHL`/`SSHR`/`USHR`),
 variable shifts (`SSHL`/`USHL`), long shifts (`SSHLL`/`USHLL`/`SSHLL2`/
 `USHLL2`, covers `SXTL`/`UXTL`), narrowing (`XTN`/`XTN2`, `SHRN`/`SHRN2`/
-`RSHRN`/`RSHRN2`), widening three-different arithmetic (`SADDL`/`UADDL`/
+`RSHRN`/`RSHRN2`, saturating `SQXTN`/`UQXTN`/`SQXTUN` with `2` variants),
+saturating add/subtract (`SQADD`/`UQADD`/`SQSUB`/`UQSUB`), absolute difference
+and accumulate (`SABD`/`UABD`/`SABA`/`UABA`), widening three-different arithmetic (`SADDL`/`UADDL`/
 `SSUBL`/`USUBL`/`SADDW`/`UADDW`/`SSUBW`/`USUBW`/`SMULL`/`UMULL`/`SMLAL`/
 `UMLAL`/`SMLSL`/`UMLSL`/`SABDL`/`UABDL`/`SABAL`/`UABAL` with `2` variants),
 across-vector reductions (`ADDV`/`SMAXV`/
@@ -200,7 +203,9 @@ across-vector reductions (`ADDV`/`SMAXV`/
 `UZP2`/`TRN1`/`TRN2`/`EXT`), pairwise `ADDP`, vector floating point (`FADD`/`FSUB`/`FMUL`/
 `FDIV`/`FMLA`/`FMLS`, `FMAX`/`FMIN`/`FMAXNM`/`FMINNM`, `FCMEQ`/`FCMGE`/`FCMGT`,
 `FABS`/`FNEG`/`FSQRT`/`FCVTZS`/`FCVTZU`, `SCVTF`/`UCVTF`, `FRINTN`/`FRINTP`/
-`FRINTM`/`FRINTZ`/`FRINTA`/`FRINTX`/`FRINTI`).
+`FRINTM`/`FRINTZ`/`FRINTA`/`FRINTX`/`FRINTI`, pairwise `FADDP`/`FMAXP`/`FMINP`/
+`FMAXNMP`/`FMINNMP`, across-vector `FMAXV`/`FMINV`/`FMAXNMV`/`FMINNMV`,
+`FCVTN`/`FCVTN2`/`FCVTL`/`FCVTL2` for single/double conversion).
 
 System: `NOP`, `PRFM` prefetch hints, hints and memory barriers (as no-ops),
 `SVC` (logged), `MRS`/`MSR` for `NZCV`, `FPCR`, `FPSR`, `TPIDR_EL0`,
@@ -215,9 +220,9 @@ Generated code is emitted as straight-line C++ with `goto` for internal
 branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
-Not supported yet: several NEON/SIMD instructions (saturating and rounding
-arithmetic, half-precision 16-bit floating point, dot product, cryptography),
-pointer authentication, and some system instructions.
+Not supported yet: several NEON/SIMD instructions (rounding halving and
+pairwise long arithmetic, half-precision 16-bit floating point, dot product,
+cryptography), pointer authentication, and some system instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap

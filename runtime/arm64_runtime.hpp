@@ -199,6 +199,24 @@ inline int64_t vec_sext(uint64_t x, unsigned bits) {
     uint64_t m = 1ULL << (bits - 1);
     return (int64_t)((x ^ m) - m);
 }
+inline uint64_t vec_sat_abs(uint64_t e, unsigned bits) {
+    uint64_t mask = vec_elem_mask(bits);
+    int64_t s = vec_sext(e & mask, bits);
+    int64_t minv, maxv;
+    if (bits < 64) { minv = -(1LL << (bits - 1)); maxv = (1LL << (bits - 1)) - 1; }
+    else { minv = INT64_MIN; maxv = INT64_MAX; }
+    if (s == minv) return (uint64_t)maxv;
+    return ((s < 0) ? (uint64_t)(-s) : (uint64_t)s) & mask;
+}
+inline uint64_t vec_sat_neg(uint64_t e, unsigned bits) {
+    uint64_t mask = vec_elem_mask(bits);
+    int64_t s = vec_sext(e & mask, bits);
+    int64_t minv, maxv;
+    if (bits < 64) { minv = -(1LL << (bits - 1)); maxv = (1LL << (bits - 1)) - 1; }
+    else { minv = INT64_MIN; maxv = INT64_MAX; }
+    if (s == minv) return (uint64_t)maxv;
+    return (0ULL - e) & mask;
+}
 inline uint64_t vec_lane(uint64_t lo, uint64_t hi, unsigned bits, unsigned index) {
     unsigned shift = index * bits;
     uint64_t mask = vec_elem_mask(bits);
@@ -376,7 +394,9 @@ inline void vec_misc(Context* c, unsigned rd, unsigned rn, unsigned bits, bool q
                 case 10: r = vec_sext(e, bits) > 0 ? mask : 0; break;  // cmgt #0
                 case 11: r = vec_sext(e, bits) >= 0 ? mask : 0; break; // cmge #0
                 case 12: r = vec_sext(e, bits) <= 0 ? mask : 0; break; // cmle #0
-                default: r = vec_sext(e, bits) < 0 ? mask : 0; break;  // cmlt #0
+                case 13: r = vec_sext(e, bits) < 0 ? mask : 0; break;  // cmlt #0
+                case 14: r = vec_sat_abs(e, bits); break;              // sqabs
+                default: r = vec_sat_neg(e, bits); break;              // sqneg
             }
             out |= (r & mask) << sh;
         }
@@ -1514,6 +1534,227 @@ inline void vec_widen3(Context* c, unsigned rd, unsigned rn, unsigned rm,
         res &= wmask;
         unsigned shift = e * wide_bits;
         if (shift < 64) lo |= res << shift; else hi |= res << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+
+inline void vec_sat_bin(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                        unsigned bits, bool q, int op) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    int64_t minv, maxv;
+    if (bits < 64) { minv = -(1LL << (bits - 1)); maxv = (1LL << (bits - 1)) - 1; }
+    else { minv = INT64_MIN; maxv = INT64_MAX; }
+    bool is_unsigned = (op & 1) != 0;
+    bool is_sub = (op & 2) != 0;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t a = vec_pair_lane(c->v[rn], c->vhi[rn], bits, e) & mask;
+        uint64_t b = vec_pair_lane(c->v[rm], c->vhi[rm], bits, e) & mask;
+        uint64_t r;
+        if (is_unsigned) {
+            if (is_sub) {
+                r = (a >= b) ? (a - b) : 0;
+            } else {
+                uint64_t s = a + b;
+                if (bits == 64) r = (s < a) ? ~0ULL : s;
+                else r = (s > mask) ? mask : s;
+            }
+        } else if (bits < 64) {
+            int64_t s = is_sub ? (vec_sext(a, bits) - vec_sext(b, bits))
+                               : (vec_sext(a, bits) + vec_sext(b, bits));
+            if (s < minv) s = minv;
+            if (s > maxv) s = maxv;
+            r = (uint64_t)s & mask;
+        } else {
+            int64_t x = (int64_t)a, y = (int64_t)b;
+            if (is_sub) {
+                if (y < 0 && x > INT64_MAX + y) r = (uint64_t)INT64_MAX;
+                else if (y > 0 && x < INT64_MIN + y) r = (uint64_t)INT64_MIN;
+                else r = (uint64_t)(x - y);
+            } else {
+                if (y > 0 && x > INT64_MAX - y) r = (uint64_t)INT64_MAX;
+                else if (y < 0 && x < INT64_MIN - y) r = (uint64_t)INT64_MIN;
+                else r = (uint64_t)(x + y);
+            }
+        }
+        r &= mask;
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= r << shift; else hi |= r << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_suqadd(Context* c, unsigned rd, unsigned rn, unsigned bits, bool q,
+                       bool unsigned_acc) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    int64_t minv, maxv;
+    if (bits < 64) { minv = -(1LL << (bits - 1)); maxv = (1LL << (bits - 1)) - 1; }
+    else { minv = INT64_MIN; maxv = INT64_MAX; }
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t d = vec_pair_lane(c->v[rd], c->vhi[rd], bits, e) & mask;
+        uint64_t s = vec_pair_lane(c->v[rn], c->vhi[rn], bits, e) & mask;
+        uint64_t r;
+        if (!unsigned_acc) {  // SUQADD: signed accum + unsigned source
+            if (bits < 64) {
+                int64_t sum = vec_sext(d, bits) + (int64_t)s;
+                if (sum > maxv) sum = maxv;
+                if (sum < minv) sum = minv;
+                r = (uint64_t)sum & mask;
+            } else {
+                int64_t dv = (int64_t)d;
+                if ((int64_t)s >= 0) {
+                    int64_t sv = (int64_t)s;
+                    int64_t sum = (dv > INT64_MAX - sv) ? INT64_MAX : dv + sv;
+                    r = (uint64_t)sum;
+                } else {
+                    uint64_t thresh = (uint64_t)INT64_MAX - (uint64_t)dv;
+                    r = (s > thresh) ? (uint64_t)INT64_MAX : (d + s);
+                }
+            }
+        } else {  // USQADD: unsigned accum + signed source
+            if (bits < 64) {
+                int64_t sum = (int64_t)d + vec_sext(s, bits);
+                if (sum < 0) sum = 0;
+                if ((uint64_t)sum > mask) sum = (int64_t)mask;
+                r = (uint64_t)sum & mask;
+            } else {
+                int64_t sv = (int64_t)s;
+                if (sv >= 0) {
+                    uint64_t sum = d + (uint64_t)sv;
+                    r = (sum < d) ? ~0ULL : sum;
+                } else {
+                    uint64_t mag = 0ULL - (uint64_t)sv;
+                    r = (d < mag) ? 0ULL : (d - mag);
+                }
+            }
+        }
+        r &= mask;
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= r << shift; else hi |= r << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_satnarrow(Context* c, unsigned rd, unsigned rn, unsigned narrow_bits,
+                          bool q, int op) {
+    unsigned wide_bits = narrow_bits * 2;
+    unsigned elements = 64 / narrow_bits;
+    uint64_t nmask = vec_elem_mask(narrow_bits);
+    int64_t nmin, nmax;
+    if (narrow_bits < 64) {
+        nmin = -(1LL << (narrow_bits - 1));
+        nmax = (1LL << (narrow_bits - 1)) - 1;
+    } else { nmin = INT64_MIN; nmax = INT64_MAX; }
+    uint64_t packed = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t src = vec_pair_lane(c->v[rn], c->vhi[rn], wide_bits, e);
+        uint64_t r;
+        if (op == 1) {  // uqxtn: unsigned source clamped to unsigned narrow range
+            r = (src > nmask) ? nmask : src;
+        } else {
+            int64_t sv = vec_sext(src, wide_bits);
+            if (op == 2) {  // sqxtun: signed source clamped to unsigned narrow range
+                if (sv < 0) r = 0;
+                else if ((uint64_t)sv > nmask) r = nmask;
+                else r = (uint64_t)sv;
+            } else {  // sqxtn: signed source clamped to signed narrow range
+                if (sv < nmin) sv = nmin;
+                else if (sv > nmax) sv = nmax;
+                r = (uint64_t)sv & nmask;
+            }
+        }
+        packed |= (r & nmask) << (e * narrow_bits);
+    }
+    if (q) {
+        c->vhi[rd] = packed;
+    } else {
+        c->v[rd] = packed;
+        c->vhi[rd] = 0;
+    }
+}
+inline void vec_abd(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                    unsigned bits, bool q, int op) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    bool is_unsigned = (op & 1) != 0;
+    bool accumulate = (op & 2) != 0;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t a = vec_pair_lane(c->v[rn], c->vhi[rn], bits, e) & mask;
+        uint64_t b = vec_pair_lane(c->v[rm], c->vhi[rm], bits, e) & mask;
+        uint64_t diff;
+        if (is_unsigned) {
+            diff = (a >= b) ? (a - b) : (b - a);
+        } else {
+            int64_t x = vec_sext(a, bits), y = vec_sext(b, bits);
+            diff = ((x >= y) ? (a - b) : (b - a)) & mask;
+        }
+        uint64_t r = diff;
+        if (accumulate) {
+            uint64_t old = vec_pair_lane(c->v[rd], c->vhi[rd], bits, e) & mask;
+            r = (old + diff) & mask;
+        }
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= r << shift; else hi |= r << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_fp_pair(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                        unsigned bits, bool q, int op) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    uint64_t lo = 0, hi = 0;
+    auto get = [&](unsigned idx) -> uint64_t {
+        if (idx < elements) return vec_pair_lane(c->v[rn], c->vhi[rn], bits, idx);
+        return vec_pair_lane(c->v[rm], c->vhi[rm], bits, idx - elements);
+    };
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t a = get(2 * e), b = get(2 * e + 1), val;
+        if (op == 0) {
+            if (bits == 32) val = fp_f32b(fp_f32(a) + fp_f32(b));
+            else val = fp_f64b(fp_f64(a) + fp_f64(b));
+        } else {
+            val = fp_minmax_scalar(a, b, bits, op - 1);
+        }
+        val &= mask;
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= val << shift; else hi |= val << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_fp_across(Context* c, unsigned rd, unsigned rn, int op) {
+    uint64_t acc = vec_pair_lane(c->v[rn], c->vhi[rn], 32, 0);
+    for (unsigned e = 1; e < 4; ++e)
+        acc = fp_minmax_scalar(acc, vec_pair_lane(c->v[rn], c->vhi[rn], 32, e), 32, op);
+    c->v[rd] = acc & 0xFFFFFFFFULL;
+    c->vhi[rd] = 0;
+}
+inline void vec_fcvtn(Context* c, unsigned rd, unsigned rn, bool q) {
+    uint64_t packed = 0;
+    for (unsigned e = 0; e < 2; ++e) {
+        double d = fp_f64(vec_pair_lane(c->v[rn], c->vhi[rn], 64, e));
+        packed |= (uint64_t)fp_f32b((float)d) << (32 * e);
+    }
+    if (q) {
+        c->vhi[rd] = packed;
+    } else {
+        c->v[rd] = packed;
+        c->vhi[rd] = 0;
+    }
+}
+inline void vec_fcvtl(Context* c, unsigned rd, unsigned rn, bool q) {
+    uint64_t half = q ? c->vhi[rn] : c->v[rn];
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < 2; ++e) {
+        uint32_t raw = (uint32_t)((half >> (32 * e)) & 0xFFFFFFFFu);
+        uint64_t bits = fp_f64b((double)fp_f32(raw));
+        if (e == 0) lo = bits; else hi = bits;
     }
     c->v[rd] = lo;
     c->vhi[rd] = hi;

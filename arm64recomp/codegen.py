@@ -20,7 +20,13 @@ VEC_CMP_OP = {"cmeq": 0, "cmtst": 1, "cmgt": 2, "cmge": 3, "cmhi": 4, "cmhs": 5}
 VEC_MINMAX_OP = {"smax": 0, "smin": 1, "umax": 2, "umin": 3}
 VEC_MISC_OP = {"not": 0, "cnt": 1, "rev64": 2, "rev32": 3, "rev16": 4, "cls": 5,
                "clz": 6, "abs": 7, "neg": 8, "cmeq_zero": 9, "cmgt_zero": 10,
-               "cmge_zero": 11, "cmle_zero": 12, "cmlt_zero": 13}
+               "cmge_zero": 11, "cmle_zero": 12, "cmlt_zero": 13,
+               "sqabs": 14, "sqneg": 15}
+VEC_SAT_OP = {"sqadd": 0, "uqadd": 1, "sqsub": 2, "uqsub": 3}
+VEC_ABD_OP = {"sabd": 0, "uabd": 1, "saba": 2, "uaba": 3}
+VEC_SATNARROW_OP = {"sqxtn": 0, "uqxtn": 1, "sqxtun": 2}
+VEC_FP_PAIR_OP = {"faddp": 0, "fmaxp": 1, "fmaxnmp": 2, "fminp": 3, "fminnmp": 4}
+VEC_FP_ACROSS_OP = {"fmaxv": 0, "fmaxnmv": 1, "fminv": 2, "fminnmv": 3}
 VEC_IMM_OP = {"movi": 0, "mvni": 1, "orr_imm": 2, "bic_imm": 3}
 VEC_FP_OP = {"fadd": 0, "fsub": 1, "fmul": 2, "fdiv": 3, "fmla": 4, "fmls": 5}
 VEC_FP_CMP_OP = {"fcmeq": 0, "fcmge": 1, "fcmgt": 2}
@@ -501,7 +507,11 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         return
     if k == "vec_misc":
         q = "true" if ins.option else "false"
-        out.append(f"a64::vec_misc(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_MISC_OP[ins.name]});")
+        if ins.name in ("suqadd", "usqadd"):
+            uns = "true" if ins.name == "usqadd" else "false"
+            out.append(f"a64::vec_suqadd(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {uns});")
+        else:
+            out.append(f"a64::vec_misc(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_MISC_OP[ins.name]});")
         go(next_pc)
         return
     if k == "vec_movi":
@@ -591,6 +601,40 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         q = "true" if ins.option else "false"
         sgn = "true" if ins.name.startswith("s") else "false"
         out.append(f"a64::vec_widen3(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {sgn}, {VEC_WIDEN_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_sat_bin":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_sat_bin(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_SAT_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_abd":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_abd(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_ABD_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_satnarrow":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_satnarrow(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_SATNARROW_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_fp_pair":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_fp_pair(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_FP_PAIR_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_fp_across":
+        out.append(f"a64::vec_fp_across(c, {ins.rd}, {ins.rn}, {VEC_FP_ACROSS_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_fcvtn":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_fcvtn(c, {ins.rd}, {ins.rn}, {q});")
+        go(next_pc)
+        return
+    if k == "vec_fcvtl":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_fcvtl(c, {ins.rd}, {ins.rn}, {q});")
         go(next_pc)
         return
     if k == "vec_ldst_multi":
