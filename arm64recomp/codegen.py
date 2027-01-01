@@ -876,7 +876,7 @@ def emit_function(fn: Function, known_funcs: set[int] | None = None) -> str:
     label = fn_label(fn.start)
     sym = f"  // symbol: {fn.name}" if fn.name else ""
     lines.append(f"// {label}{sym}")
-    lines.append(f"static void {label}(a64::Context* c, uint64_t entry_pc) {{")
+    lines.append(f"A64_HOT static void {label}(a64::Context* c, uint64_t entry_pc) {{")
 
     # Labels are needed for the function start and every internal branch target.
     targets = {fn.start}

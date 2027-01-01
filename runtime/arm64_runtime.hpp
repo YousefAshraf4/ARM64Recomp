@@ -14,6 +14,14 @@
 #include <unordered_map>
 #include <vector>
 
+#ifndef A64_HOT
+#if defined(__GNUC__) || defined(__clang__)
+#define A64_HOT __attribute__((hot))
+#else
+#define A64_HOT
+#endif
+#endif
+
 namespace a64 {
 
 #if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
