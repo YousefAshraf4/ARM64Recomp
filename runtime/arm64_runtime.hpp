@@ -835,7 +835,20 @@ inline bool default_import(Context& c, const char* name) {
     if (eq("bcmp")) {
         uint64_t a = c.x[0], b = c.x[1], n = c.x[2];
         int res = 0;
-        for (uint64_t i = 0; i < n; ++i) {
+        uint64_t i = 0;
+        while (i + 8 <= n) {
+            uint64_t x = c.read(a + i, 8), y = c.read(b + i, 8);
+            if (x != y) {
+                for (unsigned k = 0; k < 8; ++k) {
+                    uint8_t xb = (uint8_t)(x >> (8 * k)), yb = (uint8_t)(y >> (8 * k));
+                    if (xb != yb) { res = (int)xb - (int)yb; break; }
+                }
+                c.x[0] = (uint64_t)(int64_t)res;
+                return true;
+            }
+            i += 8;
+        }
+        for (; i < n; ++i) {
             uint8_t x = c.read8(a + i), y = c.read8(b + i);
             if (x != y) { res = (int)x - (int)y; break; }
         }
