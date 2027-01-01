@@ -366,6 +366,24 @@ def cmd_doctor(args) -> int:
     return 0
 
 
+def cmd_quickstart(args) -> int:
+    path = args.file
+    if path.lower().endswith(".apk"):
+        print("APK workflow:")
+        print(f"  arm64recomp info {path}")
+        print(f"  arm64recomp libs {path}")
+        print(f"  arm64recomp extract {path} -o extracted")
+        print("  arm64recomp web")
+    else:
+        print("Native library workflow:")
+        print(f"  arm64recomp libinfo {path} --symbols")
+        print(f"  arm64recomp functions {path}")
+        print(f"  arm64recomp disasm {path} --func <name or address>")
+        print(f"  arm64recomp recompile {path} -o port/output.cpp")
+        print("  arm64recomp doctor")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="arm64recomp",
                                 description="Reverse engineering and native recompilation for Android APKs (ARM64).")
@@ -441,6 +459,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("doctor", help="check Python and C++ compiler setup")
     sp.set_defaults(handler=cmd_doctor)
+
+    sp = sub.add_parser("quickstart", help="print a short workflow for an APK or library")
+    sp.add_argument("file")
+    sp.set_defaults(handler=cmd_quickstart)
     return p
 
 
