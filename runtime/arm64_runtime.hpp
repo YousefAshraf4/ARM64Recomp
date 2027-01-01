@@ -592,7 +592,15 @@ inline bool default_import(Context& c, const char* name) {
             i += chunk;
         }
         if (is_strncpy) {
-            for (uint64_t j = len; j < limit; ++j) c.write8(dst + j, 0);
+            uint64_t j = len;
+            while (j < limit) {
+                uint64_t cur = dst + j;
+                unsigned off = (unsigned)(cur & 0xFFF);
+                uint64_t chunk = limit - j;
+                if (chunk > 4096u - off) chunk = 4096u - off;
+                std::memset(c.page(dst + j) + off, 0, (size_t)chunk);
+                j += chunk;
+            }
         }
         c.x[0] = dst;
         return true;
