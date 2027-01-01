@@ -531,7 +531,7 @@ inline bool default_import(Context& c, const char* name) {
     auto eq = [&](const char* s) { return std::strcmp(name, s) == 0; };
     auto read_str = [&](uint64_t addr, size_t maxlen) {
         std::string s;
-        s.reserve(maxlen);
+        s.reserve(maxlen < 256 ? maxlen : 256);
         size_t i = 0;
         while (i < maxlen) {
             uint64_t w = c.read(addr + i, 8);
@@ -543,6 +543,33 @@ inline bool default_import(Context& c, const char* name) {
             i += 8;
         }
         return s;
+    };
+    auto copy_bytes = [&](uint64_t dst, uint64_t src, uint64_t n) {
+        uint64_t i = 0;
+        while (i < n) {
+            uint64_t d = dst + i, s = src + i;
+            unsigned doff = (unsigned)(d & 0xFFF), soff = (unsigned)(s & 0xFFF);
+            uint64_t chunk = n - i;
+            if (chunk > 4096u - doff) chunk = 4096u - doff;
+            if (chunk > 4096u - soff) chunk = 4096u - soff;
+            std::memmove(c.page(d) + doff, c.page(s) + soff, (size_t)chunk);
+            i += chunk;
+        }
+    };
+    auto copy_bytes_back = [&](uint64_t dst, uint64_t src, uint64_t n) {
+        uint64_t i = n;
+        while (i > 0) {
+            uint64_t d = dst + i - 1, s = src + i - 1;
+            uint64_t chunk = i;
+            uint64_t db = (d & 0xFFF) + 1, sb = (s & 0xFFF) + 1;
+            if (chunk > db) chunk = db;
+            if (chunk > sb) chunk = sb;
+            uint64_t start = i - chunk;
+            std::memmove(c.page(dst + start) + ((dst + start) & 0xFFF),
+                         c.page(src + start) + ((src + start) & 0xFFF),
+                         (size_t)chunk);
+            i = start;
+        }
     };
     if ((name[0] == 's' && eq("strlen"))) {
         uint64_t a = c.x[0], n = 0;
@@ -606,15 +633,7 @@ inline bool default_import(Context& c, const char* name) {
         };
         uint64_t len = str_len8(src, limit);
         if (len < limit) ++len; // include terminating NUL for strcpy/strncpy
-        uint64_t i = 0;
-        while (i < len) {
-            uint64_t cur = src + i;
-            unsigned off = (unsigned)(cur & 0xFFF);
-            uint64_t chunk = len - i;
-            if (chunk > 4096u - off) chunk = 4096u - off;
-            std::memcpy(c.page(dst + i) + off, c.page(src + i) + off, (size_t)chunk);
-            i += chunk;
-        }
+        copy_bytes(dst, src, len);
         if (is_strncpy) {
             uint64_t j = len;
             while (j < limit) {
@@ -632,28 +651,8 @@ inline bool default_import(Context& c, const char* name) {
     if ((name[0] == 'm' && eq("memcpy")) || (name[0] == 'm' && eq("memmove"))) {
         uint64_t dst = c.x[0], src = c.x[1], n = c.x[2];
         bool overlap = dst > src && dst < src + n;
-        if (overlap) {
-            uint64_t i = n;
-            while (i > 0) {
-                unsigned off = (unsigned)((dst + i) & 0xFFF);
-                uint64_t chunk = off ? off : 4096u;
-                if (chunk > i) chunk = i;
-                std::memmove(c.page(dst + i - chunk) + ((dst + i - chunk) & 0xFFF),
-                             c.page(src + i - chunk) + ((src + i - chunk) & 0xFFF),
-                             (size_t)chunk);
-                i -= chunk;
-            }
-        } else {
-            uint64_t i = 0;
-            while (i < n) {
-                uint64_t cur = src + i;
-                unsigned off = (unsigned)(cur & 0xFFF);
-                uint64_t chunk = n - i;
-                if (chunk > 4096u - off) chunk = 4096u - off;
-                std::memcpy(c.page(dst + i) + off, c.page(src + i) + off, (size_t)chunk);
-                i += chunk;
-            }
-        }
+        if (overlap) copy_bytes_back(dst, src, n);
+        else copy_bytes(dst, src, n);
         c.x[0] = dst;
         return true;
     }
@@ -824,15 +823,7 @@ inline bool default_import(Context& c, const char* name) {
         uint64_t dlen = str_len8(dst, 1ULL << 24);
         uint64_t slen = str_len8(src, 1ULL << 24);
         ++slen; // include terminating NUL
-        uint64_t i = 0;
-        while (i < slen) {
-            uint64_t cur = src + i;
-            unsigned off = (unsigned)(cur & 0xFFF);
-            uint64_t chunk = slen - i;
-            if (chunk > 4096u - off) chunk = 4096u - off;
-            std::memcpy(c.page(dst + dlen + i) + off, c.page(src + i) + off, (size_t)chunk);
-            i += chunk;
-        }
+        copy_bytes(dst + dlen, src, slen);
         c.x[0] = dst;
         return true;
     }
@@ -947,15 +938,7 @@ inline bool default_import(Context& c, const char* name) {
         if (!p || !size) { c.x[0] = p && !size ? p : alloc(size); return true; }
         uint64_t np = alloc(size);
         // Copy in page-sized chunks; the old allocation size is unknown.
-        uint64_t i = 0;
-        while (i < size) {
-            uint64_t cur = p + i;
-            unsigned off = (unsigned)(cur & 0xFFF);
-            uint64_t chunk = size - i;
-            if (chunk > 4096u - off) chunk = 4096u - off;
-            std::memcpy(c.page(np + i) + off, c.page(p + i) + off, (size_t)chunk);
-            i += chunk;
-        }
+        copy_bytes(np, p, size);
         c.x[0] = np;
         return true;
     }
