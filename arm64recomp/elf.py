@@ -412,6 +412,15 @@ class Elf64:
 
     def read(self, vaddr: int, size: int) -> bytes:
         """Read guest memory by virtual address from the loaded segments."""
+        if size <= 0:
+            return b""
+        seg = self.segment_for(vaddr)
+        if seg is not None:
+            delta = vaddr - seg.vaddr
+            if delta + size <= len(seg.data):
+                return bytes(seg.data[delta:delta + size])
+            if delta + size <= seg.memsz and delta >= len(seg.data):
+                return b"\x00" * size
         out = bytearray()
         cur = vaddr
         remaining = size
