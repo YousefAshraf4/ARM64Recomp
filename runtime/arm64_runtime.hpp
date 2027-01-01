@@ -42,9 +42,10 @@ struct Context {
     uint64_t fpsr = 0;
     uint64_t virtual_count = 0; // virtual counter for CNTVCT/CNTPCT
 
-    // One-entry page cache for fast memory access.
-    uint64_t page_cache_base = ~0ULL;
-    uint8_t* page_cache_ptr = nullptr;
+    // Small direct-mapped page cache for fast memory access.
+    static constexpr unsigned PAGE_CACHE_SLOTS = 4;
+    uint64_t page_cache_base[PAGE_CACHE_SLOTS];
+    uint8_t* page_cache_ptr[PAGE_CACHE_SLOTS];
 
     struct Page {
         uint8_t b[4096];
@@ -64,12 +65,17 @@ struct Context {
         std::memset(x, 0, sizeof(x));
         std::memset(v, 0, sizeof(v));
         std::memset(vhi, 0, sizeof(vhi));
+        for (unsigned i = 0; i < PAGE_CACHE_SLOTS; ++i) {
+            page_cache_base[i] = ~0ULL;
+            page_cache_ptr[i] = nullptr;
+        }
     }
     void call_import(uint64_t at, const char* name);
 
     inline uint8_t* page(uint64_t addr) {
         uint64_t base = addr & ~0xFFFULL;
-        if (base == page_cache_base && page_cache_ptr) return page_cache_ptr;
+        unsigned slot = (unsigned)((base >> 12) & (PAGE_CACHE_SLOTS - 1));
+        if (page_cache_base[slot] == base && page_cache_ptr[slot]) return page_cache_ptr[slot];
         auto it = pages.find(base);
         uint8_t* raw;
         if (it == pages.end()) {
@@ -79,8 +85,8 @@ struct Context {
         } else {
             raw = it->second->b;
         }
-        page_cache_base = base;
-        page_cache_ptr = raw;
+        page_cache_base[slot] = base;
+        page_cache_ptr[slot] = raw;
         return raw;
     }
     inline uint8_t read8(uint64_t a) { return page(a)[a & 0xFFF]; }
