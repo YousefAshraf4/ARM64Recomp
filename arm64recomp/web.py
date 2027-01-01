@@ -339,6 +339,7 @@ PAGE = r'''<!DOCTYPE html>
       <option value="elf">ARM64 ELF (.so)</option>
     </select>
     <div style="margin-top:12px"><button id="uploadBtn" onclick="upload()">Upload</button></div>
+    <div style="margin-top:8px"><button class="sec" onclick="runQuick()">Quick analyze</button></div>
     <div id="fileInfo" class="file-info">No file uploaded.</div>
 
     <fieldset id="apkPanel" class="hidden">
@@ -383,6 +384,7 @@ PAGE = r'''<!DOCTYPE html>
     <h2>2. Output</h2>
     <div id="status" class="status">Upload a file to start.</div>
     <pre id="out">No output yet.</pre>
+    <div style="margin-top:8px"><button class="sec" onclick="copyOutput()">Copy output</button></div>
   </section>
 </main>
 <script>
@@ -434,6 +436,21 @@ async function callRun(payload, okText) {
 }
 
 function run(op) { callRun({ op }, 'Done.'); }
+
+async function runQuick() {
+  if (!current) { setStatus('Upload a file first.', 'err'); return; }
+  if (current.kind === 'apk') {
+    await callRun({ op: 'info' }, 'Done.');
+  } else {
+    await callRun({ op: 'libinfo', symbols: false }, 'Done.');
+    await callRun({ op: 'functions' }, 'Done.');
+  }
+}
+
+function copyOutput() {
+  navigator.clipboard.writeText(document.getElementById('out').textContent);
+  setStatus('Copied output.', 'ok');
+}
 
 function runDex() {
   const codeOn = document.getElementById('dexCodeOn').checked;
