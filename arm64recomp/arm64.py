@@ -851,6 +851,14 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rm = (word >> 16) & 31
         return done("vec_fcmla", "fcmla")
 
+    # ---- NEON: AES crypto (AESE/AESD/AESMC/AESIMC) -----------------------
+    _aes_base = word & 0xFFFFFC00
+    if _aes_base in (0x4E284800, 0x4E285800, 0x4E286800, 0x4E287800):
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.imm = {0x4E284800: 0, 0x4E285800: 1, 0x4E286800: 2, 0x4E287800: 3}[_aes_base]
+        return done("vec_aes", ("aese", "aesd", "aesmc", "aesimc")[i.imm])
+
     # ---- NEON: EXT (extract vector from pair) -----------------------------
     if (word & 0xBFE08400) == 0x2E000000:
         q = (word >> 30) & 1

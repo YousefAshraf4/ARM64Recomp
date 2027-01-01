@@ -481,6 +481,10 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         out.append(f"a64::vec_fcmla(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {ins.size}, {ins.imm});")
         go(next_pc)
         return
+    if k == "vec_aes":
+        out.append(f"a64::vec_aes(c, {ins.rd}, {ins.rn}, {ins.imm});")
+        go(next_pc)
+        return
     if k == "vec_tbl":
         q = "true" if ins.option else "false"
         is_tbx = "true" if ins.name == "tbx" else "false"

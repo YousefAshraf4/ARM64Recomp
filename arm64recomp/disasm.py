@@ -202,6 +202,9 @@ def disasm(ins: Insn) -> str:
             t = "2s" if (ins.size == 32) else "1d"
         rot = ins.imm * 90
         return f"fcmla v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}, #{rot}"
+    if k == "vec_aes":
+        names = ["aese", "aesd", "aesmc", "aesimc"]
+        return f"{names[ins.imm]} v{ins.rd}.16b, v{ins.rn}.16b"
     if k == "vec_tbl":
         t = "16b" if ins.option else "8b"
         regs = ", ".join(f"v{(ins.rn + i) & 31}.16b" for i in range(ins.nregs))
