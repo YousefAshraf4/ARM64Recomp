@@ -205,6 +205,13 @@ def disasm(ins: Insn) -> str:
     if k == "vec_aes":
         names = ["aese", "aesd", "aesmc", "aesimc"]
         return f"{names[ins.imm]} v{ins.rd}.16b, v{ins.rn}.16b"
+    if k == "vec_sha":
+        names = ["sha1c", "sha1p", "sha1m", "sha1su0", "sha256h", "sha256h2", "sha256su1", "sha1h", "sha1su1", "sha256su0"]
+        if ins.imm == 7:
+            return f"{names[ins.imm]} s{ins.rd}, s{ins.rn}"
+        if ins.imm in (8, 9):
+            return f"{names[ins.imm]} v{ins.rd}.4s, v{ins.rn}.4s"
+        return f"{names[ins.imm]} q{ins.rd}, s{ins.rn}, v{ins.rm}.4s" if ins.imm < 4 else f"{names[ins.imm]} q{ins.rd}, q{ins.rn}, v{ins.rm}.4s"
     if k == "vec_tbl":
         t = "16b" if ins.option else "8b"
         regs = ", ".join(f"v{(ins.rn + i) & 31}.16b" for i in range(ins.nregs))

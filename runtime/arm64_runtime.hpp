@@ -1563,6 +1563,144 @@ inline void vec_aes(Context* c, unsigned rd, unsigned rn, unsigned op) {
     c->vhi[rd]=rhi;
 }
 
+static inline uint32_t sha_rol32(uint32_t x, unsigned n) {
+    return (x << n) | (x >> (32 - n));
+}
+static inline uint32_t sha_ror32(uint32_t x, unsigned n) {
+    return (x >> n) | (x << (32 - n));
+}
+
+static inline void sha_load_words(Context* c, unsigned reg, uint32_t w[4]) {
+    uint64_t lo = c->v[reg], hi = c->vhi[reg];
+    w[0] = (uint32_t)(lo & 0xFFFFFFFFu);
+    w[1] = (uint32_t)((lo >> 32) & 0xFFFFFFFFu);
+    w[2] = (uint32_t)(hi & 0xFFFFFFFFu);
+    w[3] = (uint32_t)((hi >> 32) & 0xFFFFFFFFu);
+}
+static inline void sha_store_words(Context* c, unsigned reg, const uint32_t w[4]) {
+    c->v[reg] = (uint64_t)w[0] | ((uint64_t)w[1] << 32);
+    c->vhi[reg] = (uint64_t)w[2] | ((uint64_t)w[3] << 32);
+}
+
+inline void vec_sha(Context* c, unsigned rd, unsigned rn, unsigned rm, unsigned op) {
+    uint32_t x[4], y[4], w[4];
+    if (op == 7) { // sha1h
+        sha_load_words(c, rn, x);
+        uint32_t r = sha_rol32(x[0], 30);
+        c->v[rd] = r;
+        c->vhi[rd] = 0;
+        return;
+    }
+    if (op == 8) { // sha1su1
+        sha_load_words(c, rd, x);
+        // t = elems(d ^ (n >> 32))
+        uint32_t nwords[4];
+        sha_load_words(c, rn, nwords);
+        uint32_t t[4];
+        for (int i = 0; i < 4; ++i) {
+            uint32_t nw = (i < 3) ? nwords[i + 1] : 0; // n >> 32 shifts words down by one
+            t[i] = x[i] ^ nw;
+        }
+        uint32_t r[4];
+        for (int i = 0; i < 4; ++i) r[i] = sha_rol32(t[i], 1);
+        r[3] ^= sha_rol32(t[0], 2);
+        sha_store_words(c, rd, r);
+        return;
+    }
+    if (op == 9) { // sha256su0
+        sha_load_words(c, rd, x); // d
+        sha_load_words(c, rn, y); // n
+        // t = elems((n low) << 96 | d >> 32)
+        uint32_t t[4];
+        t[0] = x[1]; t[1] = x[2]; t[2] = x[3]; t[3] = y[0];
+        uint32_t res[4];
+        for (int i = 0; i < 4; ++i) {
+            uint32_t v = t[i];
+            uint32_t s = sha_ror32(v, 7) ^ sha_ror32(v, 18) ^ (v >> 3);
+            res[i] = s + x[i];
+        }
+        sha_store_words(c, rd, res);
+        return;
+    }
+    sha_load_words(c, rd, x);
+    sha_load_words(c, rn, y);
+    sha_load_words(c, rm, w);
+    if (op == 0 || op == 1 || op == 2) { // sha1c/p/m
+        uint32_t (*f)(uint32_t,uint32_t,uint32_t) = nullptr;
+        if (op == 0) f = [](uint32_t a, uint32_t b, uint32_t cc){ return ((b ^ cc) & a) ^ cc; }; // choose a? choose(x,y,z)=((y^z)&x)^z; here f(x[1],x[2],x[3])
+        if (op == 1) f = [](uint32_t a, uint32_t b, uint32_t cc){ return a ^ b ^ cc; };
+        if (op == 2) f = [](uint32_t a, uint32_t b, uint32_t cc){ return (a & b) | ((a | b) & cc); };
+        uint32_t e = y[0];
+        uint32_t a[4] = {x[0], x[1], x[2], x[3]};
+        for (int i = 0; i < 4; ++i) {
+            uint32_t t = f(a[1], a[2], a[3]);
+            e = e + sha_rol32(a[0], 5) + t + w[i];
+            a[1] = sha_rol32(a[1], 30);
+            uint32_t na[4] = {e, a[0], a[1], a[2]};
+            uint32_t ne = a[3];
+            for (int j = 0; j < 4; ++j) a[j] = na[j];
+            e = ne;
+        }
+        sha_store_words(c, rd, a);
+        return;
+    }
+    if (op == 3) { // sha1su0
+        // ((n low) << 64 | d high) ^ d ^ m
+        uint64_t dlo = c->v[rd], dhi = c->vhi[rd];
+        uint64_t nlo = c->v[rn];
+        uint64_t mlo = c->v[rm], mhi = c->vhi[rm];
+        uint64_t rlo = dlo ^ mlo;
+        uint64_t rhi = (nlo ^ dhi ^ mhi);
+        c->v[rd] = rlo;
+        c->vhi[rd] = rhi;
+        return;
+    }
+    if (op == 4 || op == 5) { // sha256h / h2
+        // x=abcd, y=efgh
+        uint32_t abcd[4], efgh[4];
+        if (op == 4) { for(int i=0;i<4;++i)abcd[i]=x[i]; for(int i=0;i<4;++i)efgh[i]=y[i]; }
+        else { for(int i=0;i<4;++i)abcd[i]=y[i]; for(int i=0;i<4;++i)efgh[i]=x[i]; } // sha256h2: x=Vn (d? Actually sha256h2(d,n,m): sha256hash(n,d,m,false): x=abcd=n, y=efgh=d)
+        // Wait our x from rd, y from rn. For sha256h: x=rd, y=rn. For h2: should x=rn, y=rd.
+        auto sigma0 = [](uint32_t v){ return sha_ror32(v,2)^sha_ror32(v,13)^sha_ror32(v,22); };
+        auto sigma1 = [](uint32_t v){ return sha_ror32(v,6)^sha_ror32(v,11)^sha_ror32(v,25); };
+        auto choose = [](uint32_t a,uint32_t b,uint32_t c){ return ((b^c)&a)^c; };
+        auto majority = [](uint32_t a,uint32_t b,uint32_t c){ return (a&b)|((a|b)&c); };
+        uint32_t X[4] = {abcd[0],abcd[1],abcd[2],abcd[3]};
+        uint32_t Y[4] = {efgh[0],efgh[1],efgh[2],efgh[3]};
+        for (int i=0;i<4;++i) {
+            uint32_t chs = choose(Y[0],Y[1],Y[2]);
+            uint32_t maj = majority(X[0],X[1],X[2]);
+            uint32_t t = Y[3] + sigma1(Y[0]) + chs + w[i];
+            X[3] = t + X[3];
+            Y[3] = t + sigma0(X[0]) + maj;
+            // rotate
+            uint32_t nX[4] = {Y[3], X[0], X[1], X[2]};
+            uint32_t nY[4] = {X[3], Y[0], Y[1], Y[2]};
+            for (int j=0;j<4;++j){X[j]=nX[j];Y[j]=nY[j];}
+        }
+        if (op == 4) sha_store_words(c, rd, X);
+        else sha_store_words(c, rd, Y);
+        return;
+    }
+    if (op == 6) { // sha256su1
+        sha_load_words(c, rd, x);
+        sha_load_words(c, rn, y);
+        sha_load_words(c, rm, w);
+        // t0 = elems((m low) << 96 | n >> 32)
+        uint32_t t0[4];
+        t0[0] = y[1]; t0[1] = y[2]; t0[2] = y[3]; t0[3] = w[0];
+        auto s1 = [](uint32_t v){ return sha_ror32(v,17)^sha_ror32(v,19)^(v>>10); };
+        // t1 = elems(m >> 64) => w[2],w[3]
+        uint32_t r[4];
+        r[0] = s1(w[2]) + x[0] + t0[0];
+        r[1] = s1(w[3]) + x[1] + t0[1];
+        r[2] = s1(r[0]) + x[2] + t0[2];
+        r[3] = s1(r[1]) + x[3] + t0[3];
+        sha_store_words(c, rd, r);
+        return;
+    }
+}
+
 inline void vec_tbl(Context* c, unsigned rd, unsigned rn, unsigned rm,
                     bool q, unsigned nregs, bool is_tbx) {
     unsigned nbytes = q ? 16 : 8;

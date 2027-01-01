@@ -207,7 +207,7 @@ structure (lane load/store) with no offset or post-index; `DUP` (general and
 element), `INS` (general), `UMOV`;
 table lookup `TBL`/`TBX` (one to four registers); dot products `SDOT`/`UDOT`
 (vector and by element); complex arithmetic `FCADD`/`FCMLA`; AES crypto
-`AESE`/`AESD`/`AESMC`/`AESIMC`;
+`AESE`/`AESD`/`AESMC`/`AESIMC`; SHA crypto `SHA1*`/`SHA256*`;
 `MOVI`/`MVNI`/`ORR`/`BIC` modified immediate; vector `ADD`/`SUB`, `MUL`/`MLA`/
 `MLS`, `SMAX`/`SMIN`/`UMAX`/`UMIN`, compares (`CMEQ`/`CMGT`/`CMGE`/`CMHI`/
 `CMHS`/`CMTST`), logical (`AND`/`BIC`/`ORR`/`ORN`/`EOR`/`BSL`/`BIT`/`BIF`),
@@ -246,9 +246,9 @@ branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
 Not supported yet: several NEON/SIMD instructions (half-precision 16-bit
-floating point, SHA cryptography), and some system instructions. Pointer
-authentication instructions are accepted as no-ops/pass-through branches.
-AES crypto (`AESE`/`AESD`/`AESMC`/`AESIMC`) is supported.
+floating point), and some system instructions. Pointer authentication
+instructions are accepted as no-ops/pass-through branches.
+AES and SHA-1/SHA-256 crypto instructions are supported.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap

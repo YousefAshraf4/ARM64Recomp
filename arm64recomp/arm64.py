@@ -859,6 +859,23 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.imm = {0x4E284800: 0, 0x4E285800: 1, 0x4E286800: 2, 0x4E287800: 3}[_aes_base]
         return done("vec_aes", ("aese", "aesd", "aesmc", "aesimc")[i.imm])
 
+    # ---- NEON: SHA crypto -------------------------------------------------
+    if (word & 0xFFE0FC00) == 0x5E000000:
+        op = (word >> 12) & 7
+        names = ["sha1c", "sha1p", "sha1m", "sha1su0", "sha256h", "sha256h2", "sha256su1"]
+        if op < len(names):
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            i.rm = (word >> 16) & 31
+            i.imm = op
+            return done("vec_sha", names[op])
+    if (word & 0xFFFFFC00) in (0x5E280800, 0x5E281800, 0x5E282800):
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = 0
+        i.imm = {0x5E280800: 7, 0x5E281800: 8, 0x5E282800: 9}[(word & 0xFFFFFC00)]
+        return done("vec_sha", ("sha1h", "sha1su1", "sha256su0")[i.imm - 7])
+
     # ---- NEON: EXT (extract vector from pair) -----------------------------
     if (word & 0xBFE08400) == 0x2E000000:
         q = (word >> 30) & 1
