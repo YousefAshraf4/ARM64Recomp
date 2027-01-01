@@ -714,7 +714,15 @@ inline bool default_import(Context& c, const char* name) {
     };
     auto cstr_ptr = [&](const std::string& s) -> uint64_t {
         uint64_t p = alloc(s.size() + 1);
-        for (size_t i = 0; i < s.size(); ++i) c.write8(p + i, (uint8_t)s[i]);
+        uint64_t i = 0;
+        while (i < s.size()) {
+            uint64_t cur = p + i;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            uint64_t chunk = s.size() - i;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            std::memcpy(c.page(p + i) + off, s.data() + i, (size_t)chunk);
+            i += chunk;
+        }
         c.write8(p + s.size(), 0);
         return p;
     };
