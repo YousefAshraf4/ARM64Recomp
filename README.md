@@ -140,6 +140,25 @@ On Windows with MSVC (run from an "x64 Native Tools Command Prompt"):
 cl /nologo /O2 /std:c++17 /EHsc main.cpp libil2cpp.cpp
 ```
 
+## Browser interface
+
+ARM64Recomp also has a local web UI. It uses only the Python standard library.
+
+```bash
+python -m arm64recomp web
+```
+
+Open `http://127.0.0.1:8080` in your browser (the command opens it for you).
+Upload an APK or an ARM64 `.so` file and use these tools from the page:
+
+- APK: app info, manifest XML, native library list, DEX classes/methods/bytecode.
+- ELF: library info and symbols, function list, disassembly, C++17 recompile.
+- Recompile results: download the generated `.cpp` and `arm64_runtime.hpp`.
+
+Options: `--host` (default `127.0.0.1`), `--port` (default `8080`), `--no-open`.
+Uploaded files go to a temporary folder and are deleted when the server stops.
+By default the server accepts connections from the local computer only.
+
 You can also install the `arm64recomp` command with `pip install .`.
 
 ## Options worth knowing

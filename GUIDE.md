@@ -6,6 +6,26 @@ You do not need to install anything to start. ARM64Recomp is a Python program
 with no extra packages. To build the generated C++ port, you need a C++17
 compiler.
 
+## 0. Use the browser interface (optional)
+
+You can use ARM64Recomp from a browser window.
+
+```bash
+python -m arm64recomp web
+```
+
+Open `http://127.0.0.1:8080` if the browser does not open by itself.
+Choose an APK or an ARM64 `.so` file and click **Upload**.
+The page then shows the tools for that file type.
+
+- For an APK: **Info**, **Manifest XML**, **Native libraries**, and **DEX tools**.
+- For a library: **Library info**, **Functions**, **Disassemble**, and **Recompile to C++17**.
+- After recompile, click the download buttons for the `.cpp` file and `arm64_runtime.hpp`.
+
+Use `--port 9000` to change the port, or `--host 0.0.0.0` to let other
+computers on your network connect (only do this on a trusted network).
+Uploaded files are kept in a temporary folder and removed when the server stops.
+
 ## 1. Run ARM64Recomp
 
 ### Windows

@@ -1799,6 +1799,70 @@ def main() -> int:
     assert "HARNESS OK" in run_res.stdout, run_res.stdout + run_res.stderr
     print("PASS recompile + native execution (" + cc + "):", run_res.stdout.strip())
 
+    # ---- web interface API ----
+    import json as _json
+    import threading
+    import urllib.request
+
+    from arm64recomp.web import make_server
+
+    server = make_server("127.0.0.1", 0)
+    web_port = server.server_address[1]
+    web_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    web_thread.start()
+    web_base = f"http://127.0.0.1:{web_port}"
+
+    def _post_json(url: str, payload: dict):
+        req = urllib.request.Request(url, data=_json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req) as resp:
+            return _json.loads(resp.read().decode("utf-8"))
+
+    try:
+        with urllib.request.urlopen(web_base + "/") as resp:
+            page = resp.read().decode("utf-8")
+        assert "ARM64Recomp Web" in page and "/api/upload" in page
+
+        req = urllib.request.Request(web_base + "/api/upload?kind=auto&name=libdemo.so",
+                                     data=so_path.read_bytes(), method="POST")
+        with urllib.request.urlopen(req) as resp:
+            up = _json.loads(resp.read().decode("utf-8"))
+        assert up["ok"] and up["file"]["kind"] == "elf", up
+        fid = up["file"]["id"]
+
+        r = _post_json(web_base + "/api/run", {"id": fid, "op": "functions"})
+        assert r["ok"] and "34 functions discovered" in r["output"], r["output"][:300]
+        r = _post_json(web_base + "/api/run", {"id": fid, "op": "disasm", "func": "sum_to"})
+        assert r["ok"] and "add w1, w1, w2" in r["output"], r["output"]
+        r = _post_json(web_base + "/api/run", {"id": fid, "op": "libinfo", "symbols": True})
+        assert r["ok"] and "AArch64" in r["output"] and "sum_to" in r["output"], r["output"]
+        r = _post_json(web_base + "/api/run", {"id": fid, "op": "recompile"})
+        assert r["ok"] and len(r["artifacts"]) == 2, r
+        names = {a["name"] for a in r["artifacts"]}
+        assert "libdemo.cpp" in names and "arm64_runtime.hpp" in names, names
+
+        req = urllib.request.Request(web_base + "/api/upload?kind=auto&name=demo.apk",
+                                     data=apk_path.read_bytes(), method="POST")
+        with urllib.request.urlopen(req) as resp:
+            up2 = _json.loads(resp.read().decode("utf-8"))
+        assert up2["ok"] and up2["file"]["kind"] == "apk", up2
+        aid = up2["file"]["id"]
+        r = _post_json(web_base + "/api/run", {"id": aid, "op": "info"})
+        assert r["ok"] and "com.example.game" in r["output"], r["output"][:300]
+        r = _post_json(web_base + "/api/run", {"id": aid, "op": "manifest"})
+        assert r["ok"] and "<manifest" in r["output"], r["output"][:300]
+        r = _post_json(web_base + "/api/run", {"id": aid, "op": "libs"})
+        assert r["ok"] and "libdemo.so" in r["output"], r["output"]
+        r = _post_json(web_base + "/api/run", {"id": aid, "op": "dex", "methods": "nativeAdd"})
+        assert r["ok"] and "nativeAdd" in r["output"], r["output"]
+        r = _post_json(web_base + "/api/run", {"id": aid, "op": "dex", "code": "onCreate"})
+        assert r["ok"] and "const/4 v0, #7" in r["output"], r["output"]
+        print("PASS web interface")
+    finally:
+        server.shutdown()
+        server.server_close()
+        web_thread.join(timeout=2)
+
     print("\nALL TESTS PASSED")
     return 0
 

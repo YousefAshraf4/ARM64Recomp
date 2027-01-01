@@ -330,6 +330,22 @@ def cmd_recompile(args) -> int:
     return 0
 
 
+def cmd_web(args) -> int:
+    from .web import serve
+    if not args.no_open:
+        import threading
+        import webbrowser
+
+        def _open() -> None:
+            try:
+                webbrowser.open(f"http://{args.host}:{args.port}")
+            except Exception:
+                pass
+
+        threading.Timer(0.4, _open).start()
+    return serve(args.host, args.port)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="arm64recomp",
                                 description="Reverse engineering and native recompilation for Android APKs (ARM64).")
@@ -396,6 +412,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-image", action="store_true", help="do not embed ELF data segments")
     sp.add_argument("--runtime-dir", help="folder that contains arm64_runtime.hpp")
     sp.set_defaults(handler=cmd_recompile)
+
+    sp = sub.add_parser("web", help="start the local browser interface")
+    sp.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
+    sp.add_argument("--port", type=int, default=8080, help="port to listen on (default 8080)")
+    sp.add_argument("--no-open", action="store_true", help="do not open a browser window")
+    sp.set_defaults(handler=cmd_web)
     return p
 
 
