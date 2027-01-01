@@ -972,6 +972,7 @@ inline bool default_import(Context& c, const char* name) {
     }
     auto format_args = [&](const std::string& fmt, int first) {
         std::string out;
+        out.reserve(fmt.size() * 2);
         int argi = first;
         for (size_t i = 0; i < fmt.size(); ++i) {
             if (fmt[i] != '%' || i + 1 >= fmt.size()) { out.push_back(fmt[i]); continue; }
