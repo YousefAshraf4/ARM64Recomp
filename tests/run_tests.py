@@ -738,6 +738,10 @@ def build_libso() -> bytes:
     # dotidx_ops at 0x1920
     put(0x1920, 0x0FA2E020)              # sdot v0.2s, v1.8b, v2.4b[1]
     put(0x1924, RET)
+    # complex_ops at 0x1930
+    put(0x1930, 0x2E82E420)              # fcadd v0.2s, v1.2s, v2.2s, #90
+    put(0x1934, 0x2E82C420)              # fcmla v0.2s, v1.2s, v2.2s, #0
+    put(0x1938, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -799,6 +803,7 @@ def build_libso() -> bytes:
     i_tbl = dstr("tbl_ops")
     i_dot = dstr("dot_ops")
     i_dotidx = dstr("dotidx_ops")
+    i_complex = dstr("complex_ops")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -846,6 +851,7 @@ def build_libso() -> bytes:
     dynsym += sym(i_tbl, 0x12, 1, 0x1900, 0x0C)
     dynsym += sym(i_dot, 0x12, 1, 0x1910, 0x08)
     dynsym += sym(i_dotidx, 0x12, 1, 0x1920, 0x08)
+    dynsym += sym(i_complex, 0x12, 1, 0x1930, 0x0C)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -1791,6 +1797,22 @@ int main() {
         CHECK(((c.v[0] >> 32) & 0xFFFFFFFFULL) == 200u);
     }
     {
+        // complex add / multiply-accumulate
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.v[1] = 0x4080000040400000ULL; // real=3, imag=4 (low real, high imag)
+        c.v[2] = 0x40C0000040A00000ULL; // real=5, imag=6
+        arm64recomp::call_function(&c, 0x1930);
+        CHECK(c.unsupported == 0);
+        // expected real=12, imag=27
+        uint32_t real = (uint32_t)(c.v[0] & 0xFFFFFFFFu);
+        uint32_t imag = (uint32_t)((c.v[0] >> 32) & 0xFFFFFFFFu);
+        float rf, imf;
+        std::memcpy(&rf, &real, 4); std::memcpy(&imf, &imag, 4);
+        CHECK(std::fabs(rf - 12.0f) < 1e-5f);
+        CHECK(std::fabs(imf - 27.0f) < 1e-5f);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -2064,6 +2086,9 @@ def main() -> int:
     assert "sdot v0.2s, v1.8b, v2.8b" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "dotidx_ops")
     assert "sdot v0.2s, v1.8b, v2.4b[1]" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "complex_ops")
+    for line in ["fcadd v0.2s, v1.2s, v2.2s, #90", "fcmla v0.2s, v1.2s, v2.2s, #0"]:
+        assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -2077,7 +2102,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 40 functions" in r.stdout, r.stdout
+    assert "Recompiled 41 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
@@ -2130,7 +2155,7 @@ def main() -> int:
         fid = up["file"]["id"]
 
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "functions"})
-        assert r["ok"] and "40 functions discovered" in r["output"], r["output"][:300]
+        assert r["ok"] and "41 functions discovered" in r["output"], r["output"][:300]
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "disasm", "func": "sum_to"})
         assert r["ok"] and "add w1, w1, w2" in r["output"], r["output"]
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "libinfo", "symbols": True})

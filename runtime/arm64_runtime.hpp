@@ -1543,6 +1543,122 @@ inline void vec_fp_minmax(Context* c, unsigned rd, unsigned rn, unsigned rm,
     c->v[rd] = lo;
     c->vhi[rd] = q ? hi : 0;
 }
+inline void vec_fcadd(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                      bool q, unsigned bits, unsigned rot) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    unsigned pairs = elements / 2;
+    uint64_t dlo = c->v[rd], dhi = c->vhi[rd];
+    uint64_t nlo = c->v[rn], nhi = c->vhi[rn];
+    uint64_t mlo = c->v[rm], mhi = c->vhi[rm];
+    auto rd_lane = [&](unsigned e) -> uint64_t {
+        unsigned shift = (e % (64u / bits)) * bits;
+        if (e < (64u / bits)) return (dlo >> shift) & vec_elem_mask(bits);
+        return (dhi >> shift) & vec_elem_mask(bits);
+    };
+    auto rn_lane = [&](unsigned e) -> uint64_t {
+        unsigned shift = (e % (64u / bits)) * bits;
+        if (e < (64u / bits)) return (nlo >> shift) & vec_elem_mask(bits);
+        return (nhi >> shift) & vec_elem_mask(bits);
+    };
+    auto rm_lane = [&](unsigned e) -> uint64_t {
+        unsigned shift = (e % (64u / bits)) * bits;
+        if (e < (64u / bits)) return (mlo >> shift) & vec_elem_mask(bits);
+        return (mhi >> shift) & vec_elem_mask(bits);
+    };
+    auto wr_lane = [&](unsigned e, uint64_t val) {
+        unsigned per = 64u / bits;
+        unsigned shift = (e % per) * bits;
+        if (e < per) {
+            dlo &= ~(vec_elem_mask(bits) << shift);
+            dlo |= (val & vec_elem_mask(bits)) << shift;
+        } else {
+            dhi &= ~(vec_elem_mask(bits) << shift);
+            dhi |= (val & vec_elem_mask(bits)) << shift;
+        }
+    };
+    for (unsigned p = 0; p < pairs; ++p) {
+        unsigned i0 = p * 2, i1 = p * 2 + 1;
+        if (bits == 32) {
+            float a = fp_f32(rn_lane(i0)), b = fp_f32(rn_lane(i1));
+            float cc = fp_f32(rm_lane(i0)), d = fp_f32(rm_lane(i1));
+            float real, imag;
+            if (rot == 0) { real = a - d; imag = b + cc; }
+            else { real = a + d; imag = b - cc; }
+            wr_lane(i0, fp_f32b(real));
+            wr_lane(i1, fp_f32b(imag));
+        } else {
+            double a = fp_f64(rn_lane(i0)), b = fp_f64(rn_lane(i1));
+            double cc = fp_f64(rm_lane(i0)), d = fp_f64(rm_lane(i1));
+            double real, imag;
+            if (rot == 0) { real = a - d; imag = b + cc; }
+            else { real = a + d; imag = b - cc; }
+            wr_lane(i0, fp_f64b(real));
+            wr_lane(i1, fp_f64b(imag));
+        }
+    }
+    c->v[rd] = dlo;
+    c->vhi[rd] = q ? dhi : 0;
+}
+inline void vec_fcmla(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                      bool q, unsigned bits, unsigned rot) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    unsigned pairs = elements / 2;
+    uint64_t dlo = c->v[rd], dhi = c->vhi[rd];
+    uint64_t nlo = c->v[rn], nhi = c->vhi[rn];
+    uint64_t mlo = c->v[rm], mhi = c->vhi[rm];
+    auto rd_lane = [&](unsigned e) -> uint64_t {
+        unsigned shift = (e % (64u / bits)) * bits;
+        if (e < (64u / bits)) return (dlo >> shift) & vec_elem_mask(bits);
+        return (dhi >> shift) & vec_elem_mask(bits);
+    };
+    auto rn_lane = [&](unsigned e) -> uint64_t {
+        unsigned shift = (e % (64u / bits)) * bits;
+        if (e < (64u / bits)) return (nlo >> shift) & vec_elem_mask(bits);
+        return (nhi >> shift) & vec_elem_mask(bits);
+    };
+    auto rm_lane = [&](unsigned e) -> uint64_t {
+        unsigned shift = (e % (64u / bits)) * bits;
+        if (e < (64u / bits)) return (mlo >> shift) & vec_elem_mask(bits);
+        return (mhi >> shift) & vec_elem_mask(bits);
+    };
+    auto wr_lane = [&](unsigned e, uint64_t val) {
+        unsigned per = 64u / bits;
+        unsigned shift = (e % per) * bits;
+        if (e < per) {
+            dlo &= ~(vec_elem_mask(bits) << shift);
+            dlo |= (val & vec_elem_mask(bits)) << shift;
+        } else {
+            dhi &= ~(vec_elem_mask(bits) << shift);
+            dhi |= (val & vec_elem_mask(bits)) << shift;
+        }
+    };
+    for (unsigned p = 0; p < pairs; ++p) {
+        unsigned i0 = p * 2, i1 = p * 2 + 1;
+        if (bits == 32) {
+            float a = fp_f32(rn_lane(i0)), b = fp_f32(rn_lane(i1));
+            float cc = fp_f32(rm_lane(i0)), d = fp_f32(rm_lane(i1));
+            float dr = fp_f32(rd_lane(i0)), di = fp_f32(rd_lane(i1));
+            if (rot == 0) { dr += a * cc; di += a * d; }
+            else if (rot == 1) { dr -= b * d; di += b * cc; }
+            else if (rot == 2) { dr -= a * cc; di -= a * d; }
+            else { dr += b * d; di -= b * cc; }
+            wr_lane(i0, fp_f32b(dr));
+            wr_lane(i1, fp_f32b(di));
+        } else {
+            double a = fp_f64(rn_lane(i0)), b = fp_f64(rn_lane(i1));
+            double cc = fp_f64(rm_lane(i0)), d = fp_f64(rm_lane(i1));
+            double dr = fp_f64(rd_lane(i0)), di = fp_f64(rd_lane(i1));
+            if (rot == 0) { dr += a * cc; di += a * d; }
+            else if (rot == 1) { dr -= b * d; di += b * cc; }
+            else if (rot == 2) { dr -= a * cc; di -= a * d; }
+            else { dr += b * d; di -= b * cc; }
+            wr_lane(i0, fp_f64b(dr));
+            wr_lane(i1, fp_f64b(di));
+        }
+    }
+    c->v[rd] = dlo;
+    c->vhi[rd] = q ? dhi : 0;
+}
 inline void vec_fp_cvt_int(Context* c, unsigned rd, unsigned rn,
                            unsigned bits, bool q, bool is_unsigned) {
     unsigned elements = (64u << (q ? 1 : 0)) / bits;

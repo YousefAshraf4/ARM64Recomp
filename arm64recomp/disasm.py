@@ -190,6 +190,18 @@ def disasm(ins: Insn) -> str:
         vt = "4s" if ins.option else "2s"
         bt = "16b" if ins.option else "8b"
         return f"{ins.name} v{ins.rd}.{vt}, v{ins.rn}.{bt}, v{ins.rm}.4b[{ins.imm}]"
+    if k == "vec_fcadd":
+        t = "4s" if (ins.size == 32) else "2d"
+        if not ins.option:
+            t = "2s" if (ins.size == 32) else "1d"
+        rot = 90 if ins.imm == 0 else 270
+        return f"fcadd v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}, #{rot}"
+    if k == "vec_fcmla":
+        t = "4s" if (ins.size == 32) else "2d"
+        if not ins.option:
+            t = "2s" if (ins.size == 32) else "1d"
+        rot = ins.imm * 90
+        return f"fcmla v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}, #{rot}"
     if k == "vec_tbl":
         t = "16b" if ins.option else "8b"
         regs = ", ".join(f"v{(ins.rn + i) & 31}.16b" for i in range(ins.nregs))

@@ -814,6 +814,34 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rm = (word >> 16) & 31
         return done("vec_dot_idx", "udot" if (word & 0x20000000) else "sdot")
 
+    # ---- NEON: complex add (FCADD) ---------------------------------------
+    if (word & 0xBF20EC00) == 0x2E00E400:
+        q = (word >> 30) & 1
+        size = (word >> 22) & 3
+        if size not in (2, 3) or (size == 3 and not q):
+            return done("unsupported", ".inst", False)
+        i.option = q
+        i.size = 32 if size == 2 else 64
+        i.imm = (word >> 12) & 1   # 0 = 90, 1 = 270
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_fcadd", "fcadd")
+
+    # ---- NEON: complex multiply-accumulate (FCMLA) ------------------------
+    if (word & 0xBF20E400) == 0x2E00C400:
+        q = (word >> 30) & 1
+        size = (word >> 22) & 3
+        if size not in (2, 3) or (size == 3 and not q):
+            return done("unsupported", ".inst", False)
+        i.option = q
+        i.size = 32 if size == 2 else 64
+        i.imm = (word >> 11) & 3
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_fcmla", "fcmla")
+
     # ---- NEON: EXT (extract vector from pair) -----------------------------
     if (word & 0xBFE08400) == 0x2E000000:
         q = (word >> 30) & 1
