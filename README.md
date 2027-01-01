@@ -43,8 +43,9 @@ into C++ that can be compiled for a native PC port.
   built-in stubs: memory and string functions (`malloc`, `calloc`, `realloc`,
   `free`, `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`,
   `strnlen`, `strcmp`, `strncmp`, `strcasecmp`, `strcpy`, `strncpy`, `strcat`,
-  `strchr`, `strrchr`, `strstr`, `strdup`, `atoi`, `atol`, `strtol`), `puts`,
-  `putchar`, `printf` (integer, string and character formats), `exit`, `abort`,
+  `strchr`, `strrchr`, `strstr`, `strdup`, `atoi`, `atol`, `atoll`, `strtol`,
+  `strtoll`, `strtoul`), `puts`, `putchar`, `printf`, `snprintf`, `sprintf`
+  (integer, string and character formats), `exit`, `abort`,
   Android logging, C++ runtime helpers (`__cxa_guard_*`, `__cxa_atexit`,
   `operator new`/`delete` mangled names), no-op `pthread` and time functions,
   `rand`/`srand`, ctype functions, `dlopen`/`dlsym` returning null, and
@@ -176,24 +177,37 @@ Floating point (single `S` and double `D`): `FMOV` (register, GPR and FP),
 `SCVTF`, `UCVTF`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`,
 `FCVTZS`/`ZU`, `FCVTAS`/`AU`, and scalar `LDR`/`STR` of `S`/`D` registers
 (unsigned offset, unscaled, pre-index and post-index).
-NEON/SIMD basics: 128-bit `LDR`/`STR Q` and `LDP`/`STP` (Q, D and S
-registers with offset, pre-index and post-index modes), vector `ADD`/`SUB`
-on 8, 16, 32 and 64-bit lanes (64-bit D and 128-bit Q forms), and `DUP`
-(general) for 8, 16, 32 and 64-bit elements. SIMD registers use `Context::v`
-for the low 64 bits and `Context::vhi` for the high 64 bits.
+NEON/SIMD vectors (64-bit D and 128-bit Q forms, lanes in `Context::v` and
+`Context::vhi`): 128-bit `LDR`/`STR Q` and `LDP`/`STP` (Q, D and S registers
+with offset, pre-index and post-index modes); `LD1`/`ST1` multiple structures
+for one to four registers with no offset or post-index (immediate or register,
+with writeback); `DUP` (general and element), `INS` (general), `UMOV`;
+`MOVI`/`MVNI`/`ORR`/`BIC` modified immediate; vector `ADD`/`SUB`, `MUL`/`MLA`/
+`MLS`, `SMAX`/`SMIN`/`UMAX`/`UMIN`, compares (`CMEQ`/`CMGT`/`CMGE`/`CMHI`/
+`CMHS`/`CMTST`), logical (`AND`/`BIC`/`ORR`/`ORN`/`EOR`/`BSL`/`BIT`/`BIF`),
+two-register misc (`NOT`/`CNT`/`REV64`/`REV32`/`REV16`/`CLS`/`CLZ`/`ABS`/
+`NEG` and compares with zero), shifts by immediate (`SHL`/`SSHR`/`USHR`),
+variable shifts (`SSHL`/`USHL`), long shifts (`SSHLL`/`USHLL`/`SSHLL2`/
+`USHLL2`, covers `SXTL`/`UXTL`), vector floating point (`FADD`/`FSUB`/`FMUL`/
+`FDIV`/`FMLA`/`FMLS`, `FCMEQ`/`FCMGE`/`FCMGT`, `FABS`/`FNEG`/`FSQRT`/
+`FCVTZS`/`FCVTZU`).
 
 System: `NOP`, `PRFM` prefetch hints, hints and memory barriers (as no-ops),
-`SVC` (logged), `MRS`/`MSR` for `TPIDR_EL0` (thread pointer).
+`SVC` (logged), `MRS`/`MSR` for `NZCV`, `FPCR`, `FPSR`, `TPIDR_EL0`,
+`TPIDRRO_EL0`, `CNTFRQ_EL0`, `CNTPCT_EL0`, `CNTVCT_EL0`, `CTR_EL0`,
+`DCZID_EL0`.
 Atomics: `LDXR`, `LDAXR`, `STXR`, `STLXR`, `LDAR`, `STLR` (single-threaded
-emulation; `STXR` always reports success).
+emulation; `STXR` always reports success), and LSE atomics `CAS`/`CASA`/
+`CASL`/`CASAL`, `LDADD`/`LDCLR`/`LDEOR`/`LDSET`/`LDSMAX`/`LDSMIN`/`LDUMAX`/
+`LDUMIN` (with `A`/`L`/`AL` suffixes), `SWP` and `LDAPR`.
 
 Generated code is emitted as straight-line C++ with `goto` for internal
 branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
-Not supported yet: NEON/SIMD vector instructions, CAS and LSE atomics,
-pointer authentication, other `MRS`/`MSR` system registers, and some system
-instructions.
+Not supported yet: several NEON/SIMD instructions (across-vector reductions,
+permutes such as `ZIP`/`UZP`/`TRN`, narrowing shifts, half-precision 16-bit
+floating point), pointer authentication, and some system instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap
@@ -201,7 +215,7 @@ They are decoded as unsupported, reported on stderr and skipped at runtime.
 v0.1 delivers the analysis toolkit and the recompiler core. A complete PC port
 of a commercial Android game also needs:
 
-1. **More of the ISA**: NEON/SIMD vectors, more atomics (`CAS`, LSE), pointer
+1. **More of the ISA**: the remaining NEON/SIMD instructions, pointer
    authentication and PAC-aware prologues.
 2. **Linkage and relocations**: PLT stubs and `R_AARCH64_RELATIVE` work. Still
    needed: more relocation types, more `libc`/`liblog`, `libOpenSLES`, JNI and

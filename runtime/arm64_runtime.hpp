@@ -755,10 +755,9 @@ inline bool default_import(Context& c, const char* name) {
         else c.x[0] = (uint64_t)std::tolower(ch);
         return true;
     }
-    if (eq("printf")) {
-        std::string fmt = read_str(c.x[0], 4096);
+    auto format_args = [&](const std::string& fmt, int first) {
         std::string out;
-        int argi = 1;
+        int argi = first;
         for (size_t i = 0; i < fmt.size(); ++i) {
             if (fmt[i] != '%' || i + 1 >= fmt.size()) { out.push_back(fmt[i]); continue; }
             size_t j = i + 1;
@@ -798,9 +797,54 @@ inline bool default_import(Context& c, const char* name) {
             }
             i = j;
         }
+        return out;
+    };
+    if (eq("printf")) {
+        std::string out = format_args(read_str(c.x[0], 4096), 1);
         std::fputs(out.c_str(), stdout);
         std::fflush(stdout);
         c.x[0] = (uint64_t)out.size();
+        return true;
+    }
+    if (eq("snprintf") || eq("sprintf")) {
+        bool bounded = eq("snprintf");
+        uint64_t dst = c.x[0];
+        uint64_t lim = bounded ? c.x[1] : (1ULL << 24);
+        std::string out = format_args(read_str(c.x[bounded ? 2 : 1], 4096), bounded ? 3 : 2);
+        uint64_t n = 0;
+        for (size_t i = 0; i < out.size() && n + 1 < lim; ++i) c.write8(dst + n++, (uint8_t)out[i]);
+        if (lim > 0) c.write8(dst + n, 0);
+        c.x[0] = (uint64_t)out.size();
+        return true;
+    }
+    if (eq("atoll") || eq("strtoll") || eq("strtoul")) {
+        std::string s = read_str(c.x[0], 256);
+        unsigned base = 10;
+        if (eq("strtoul")) {
+            base = (unsigned)c.x[2];
+            if (base == 0) base = 10;
+            if (base < 2 || base > 36) base = 10;
+        }
+        size_t i = 0;
+        while (i < s.size() && std::isspace((unsigned char)s[i])) ++i;
+        bool neg = false;
+        if (i < s.size() && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; ++i; }
+        if (base == 16 && i + 1 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) i += 2;
+        unsigned long long v = 0;
+        for (; i < s.size(); ++i) {
+            char ch = s[i];
+            int d = -1;
+            if (ch >= '0' && ch <= '9') d = ch - '0';
+            else if (ch >= 'a' && ch <= 'z') d = ch - 'a' + 10;
+            else if (ch >= 'A' && ch <= 'Z') d = ch - 'A' + 10;
+            if (d < 0 || (unsigned)d >= base) break;
+            v = v * base + (unsigned)d;
+        }
+        if (neg) v = (unsigned long long)(-(long long)v);
+        if (eq("strtoll") || eq("strtoul")) {
+            if (c.x[1]) c.write(c.x[1], c.x[0] + (uint64_t)i, 8);
+        }
+        c.x[0] = (uint64_t)v;
         return true;
     }
     return false;

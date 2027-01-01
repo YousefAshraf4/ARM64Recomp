@@ -961,6 +961,13 @@ int main() {
         for (size_t i = 0; i <= 2; ++i) c.write8(0x63240 + i, (uint8_t)txt[i]);
         c.x[0] = 0x63200; c.x[1] = 42; c.x[2] = 0x63240;
         CHECK(a64::default_import(c, "printf") && c.x[0] == 14);
+        c.x[0] = 0x63300; c.x[1] = 16; c.x[2] = 0x63200; c.x[3] = 7; c.x[4] = 0x63240;
+        CHECK(a64::default_import(c, "snprintf") && c.x[0] == 13);
+        CHECK(c.read8(0x63300) == 'n' && c.read8(0x6330C) == 'k' && c.read8(0x6330D) == 0);
+        const char* num = "42";
+        for (size_t i = 0; i <= 2; ++i) c.write8(0x63320 + i, (uint8_t)num[i]);
+        c.x[0] = 0x63320; c.x[1] = 0; c.x[2] = 10;
+        CHECK(a64::default_import(c, "strtoul") && c.x[0] == 42);
     }
     if (failures == 0) std::printf("HARNESS OK\n");
     return failures ? 1 : 0;
