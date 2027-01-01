@@ -769,7 +769,23 @@ inline bool default_import(Context& c, const char* name) {
     if ((name[0] == 's' && eq("strncmp"))) {
         uint64_t a = c.x[0], b = c.x[1], lim = c.x[2];
         int res = 0;
-        for (uint64_t i = 0; i < lim; ++i) {
+        uint64_t i = 0;
+        while (i + 8 <= lim) {
+            uint64_t x = c.read(a + i, 8), y = c.read(b + i, 8);
+            if (x != y) {
+                for (unsigned k = 0; k < 8; ++k) {
+                    uint8_t xb = (uint8_t)(x >> (8 * k)), yb = (uint8_t)(y >> (8 * k));
+                    if (xb != yb) { res = (int)xb - (int)yb; break; }
+                }
+                break;
+            }
+            uint64_t zero = x - 0x0101010101010101ULL;
+            zero &= ~x;
+            zero &= 0x8080808080808080ULL;
+            if (zero) break;
+            i += 8;
+        }
+        for (; i < lim && !res; ++i) {
             uint8_t x = c.read8(a + i), y = c.read8(b + i);
             if (x != y) { res = (int)x - (int)y; break; }
             if (!x) break;
@@ -845,7 +861,20 @@ inline bool default_import(Context& c, const char* name) {
     if ((name[0] == 's' && eq("strcasecmp"))) {
         uint64_t a = c.x[0], b = c.x[1];
         int res = 0;
-        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
+        uint64_t i = 0;
+        while (i + 8 <= (1ULL << 24)) {
+            uint64_t xw = c.read(a + i, 8), yw = c.read(b + i, 8);
+            bool stop = false;
+            for (unsigned k = 0; k < 8; ++k) {
+                int x = std::tolower((unsigned char)(xw >> (8 * k)));
+                int y = std::tolower((unsigned char)(yw >> (8 * k)));
+                if (x != y) { res = x - y; stop = true; break; }
+                if (!x) { stop = true; break; }
+            }
+            if (stop) break;
+            i += 8;
+        }
+        for (; i < (1ULL << 24) && !res; ++i) {
             int x = std::tolower((unsigned char)c.read8(a + i));
             int y = std::tolower((unsigned char)c.read8(b + i));
             if (x != y) { res = x - y; break; }
