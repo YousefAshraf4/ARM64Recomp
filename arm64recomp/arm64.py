@@ -324,12 +324,21 @@ def parse_insn(word: int, addr: int) -> Insn:
     if (word & 0xFE000000) == 0xD6000000:
         opc = (word >> 21) & 15
         rn = (word >> 5) & 31
+        # Pointer authentication branches (treated as plain branches).
+        if (word & 0xFFFFF81F) == 0xD61F081F or (word & 0xFFFFF800) == 0xD71F0800:
+            i.rn = rn
+            return done("br", "br")
+        if (word & 0xFFFFF81F) == 0xD63F081F or (word & 0xFFFFF800) == 0xD73F0800:
+            i.rn = rn
+            return done("blr", "blr")
         i.rn = rn
         if opc == 0:
             return done("br", "br")
         if opc == 1:
             return done("blr", "blr")
         if opc == 2:
+            if rn == 31:
+                i.rn = 30  # RETAA/RETAB authenticate LR then return
             return done("ret", "ret")
         return done("unsupported", "branch_reg", False)
 
@@ -1515,6 +1524,11 @@ def parse_insn(word: int, addr: int) -> Insn:
         if opcode in table:
             return done(table[opcode], table[opcode])
         return done("unsupported", ".inst", False)
+
+    # Pointer authentication (PAC/AUT/XPAC) on a register: treat as no-op.
+    if (word & 0xFFFFFC00) == 0xDAC10000:
+        i.rd = word & 31
+        return done("nop", "pac")
 
     # Data-processing (1 source): bits 28..21 = 11010110, bit30 = 1
     if (word & 0x5FE00000) == 0x5AC00000:
