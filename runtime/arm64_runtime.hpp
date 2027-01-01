@@ -569,12 +569,22 @@ inline bool default_import(Context& c, const char* name) {
     }
     if (eq("strcpy") || eq("strncpy")) {
         uint64_t dst = c.x[0], src = c.x[1];
-        uint64_t limit = eq("strcpy") ? (1ULL << 24) : c.x[2];
+        bool is_strncpy = eq("strncpy");
+        uint64_t limit = is_strncpy ? c.x[2] : (1ULL << 24);
+        uint64_t len = 0;
+        while (len < limit && c.read8(src + len)) ++len;
+        if (len < limit) ++len; // include terminating NUL for strcpy/strncpy
         uint64_t i = 0;
-        for (; i < limit; ++i) {
-            uint8_t ch = c.read8(src + i);
-            c.write8(dst + i, ch);
-            if (!ch) break;
+        while (i < len) {
+            uint64_t cur = src + i;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            uint64_t chunk = len - i;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            std::memcpy(c.page(dst + i) + off, c.page(src + i) + off, (size_t)chunk);
+            i += chunk;
+        }
+        if (is_strncpy) {
+            for (uint64_t j = len; j < limit; ++j) c.write8(dst + j, 0);
         }
         c.x[0] = dst;
         return true;
