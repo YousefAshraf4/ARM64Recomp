@@ -521,6 +521,7 @@ inline uint64_t atomic_op(Context* c, uint64_t addr, uint64_t value,
 // Small built-in libc stubs for common imported functions. Return false when the
 // import is unknown, so the caller can log it or use import_hook.
 inline bool default_import(Context& c, const char* name) {
+    if (!name || !*name) return false;
     auto eq = [&](const char* s) { return std::strcmp(name, s) == 0; };
     auto read_str = [&](uint64_t addr, size_t maxlen) {
         std::string s;
@@ -537,7 +538,7 @@ inline bool default_import(Context& c, const char* name) {
         }
         return s;
     };
-    if (eq("strlen")) {
+    if ((name[0] == 's' && eq("strlen"))) {
         uint64_t a = c.x[0], n = 0;
         while (n < (1ULL << 24)) {
             uint64_t w = c.read(a + n, 8);
@@ -552,7 +553,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = n;
         return true;
     }
-    if (eq("strcmp")) {
+    if ((name[0] == 's' && eq("strcmp"))) {
         uint64_t a = c.x[0], b = c.x[1];
         int res = 0;
         uint64_t i = 0;
@@ -575,9 +576,9 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = (uint64_t)(int64_t)res;
         return true;
     }
-    if (eq("strcpy") || eq("strncpy")) {
+    if ((name[0] == 's' && eq("strcpy")) || (name[0] == 's' && eq("strncpy"))) {
         uint64_t dst = c.x[0], src = c.x[1];
-        bool is_strncpy = eq("strncpy");
+        bool is_strncpy = (name[0] == 's' && eq("strncpy"));
         uint64_t limit = is_strncpy ? c.x[2] : (1ULL << 24);
         uint64_t len = 0;
         while (len < limit && c.read8(src + len)) ++len;
@@ -605,7 +606,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = dst;
         return true;
     }
-    if (eq("memcpy") || eq("memmove")) {
+    if ((name[0] == 'm' && eq("memcpy")) || (name[0] == 'm' && eq("memmove"))) {
         uint64_t dst = c.x[0], src = c.x[1], n = c.x[2];
         bool overlap = dst > src && dst < src + n;
         if (overlap) {
@@ -633,7 +634,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = dst;
         return true;
     }
-    if (eq("memset")) {
+    if ((name[0] == 'm' && eq("memset"))) {
         uint64_t dst = c.x[0];
         int v = (int)c.x[1];
         uint64_t n = c.x[2];
@@ -649,7 +650,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = dst;
         return true;
     }
-    if (eq("memcmp")) {
+    if ((name[0] == 'm' && eq("memcmp"))) {
         uint64_t a = c.x[0], b = c.x[1], n = c.x[2];
         int res = 0;
         uint64_t i = 0;
@@ -672,7 +673,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = (uint64_t)(int64_t)res;
         return true;
     }
-    if (eq("puts")) {
+    if ((name[0] == 'p' && eq("puts"))) {
         std::string s = read_str(c.x[0], 1 << 20);
         std::fputs(s.c_str(), stdout);
         std::fputc('\n', stdout);
@@ -680,29 +681,29 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = 1; // non-negative on success
         return true;
     }
-    if (eq("putchar")) {
+    if ((name[0] == 'p' && eq("putchar"))) {
         std::fputc((int)(unsigned char)c.x[0], stdout);
         std::fflush(stdout);
         c.x[0] = (uint64_t)(unsigned char)c.x[0];
         return true;
     }
-    if (eq("malloc")) {
+    if ((name[0] == 'm' && eq("malloc"))) {
         uint64_t size = c.x[0];
         uint64_t p = c.heap_next;
         c.heap_next = (p + size + 15) & ~15ULL;
         c.x[0] = p;
         return true;
     }
-    if (eq("calloc")) {
+    if ((name[0] == 'c' && eq("calloc"))) {
         uint64_t total = c.x[0] * c.x[1];
         uint64_t p = c.heap_next;
         c.heap_next = (p + total + 15) & ~15ULL;
         c.x[0] = p; // page memory starts zeroed
         return true;
     }
-    if (eq("free")) { return true; }
-    if (eq("abort")) { c.halted = true; c.exit_code = 134; return true; }
-    if (eq("exit") || eq("_exit")) {
+    if ((name[0] == 'f' && eq("free"))) { return true; }
+    if ((name[0] == 'a' && eq("abort"))) { c.halted = true; c.exit_code = 134; return true; }
+    if ((name[0] == 'e' && eq("exit")) || (name[0] == '_' && eq("_exit"))) {
         c.halted = true;
         c.exit_code = (int)(int32_t)c.x[0];
         return true;
@@ -726,13 +727,13 @@ inline bool default_import(Context& c, const char* name) {
         c.write8(p + s.size(), 0);
         return p;
     };
-    if (eq("strnlen")) {
+    if ((name[0] == 's' && eq("strnlen"))) {
         uint64_t a = c.x[0], lim = c.x[1], n = 0;
         while (n < lim && c.read8(a + n)) ++n;
         c.x[0] = n;
         return true;
     }
-    if (eq("strncmp")) {
+    if ((name[0] == 's' && eq("strncmp"))) {
         uint64_t a = c.x[0], b = c.x[1], lim = c.x[2];
         int res = 0;
         for (uint64_t i = 0; i < lim; ++i) {
@@ -743,7 +744,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = (uint64_t)(int64_t)res;
         return true;
     }
-    if (eq("strcat")) {
+    if ((name[0] == 's' && eq("strcat"))) {
         uint64_t dst = c.x[0], src = c.x[1];
         uint64_t dlen = 0;
         while (dlen < (1ULL << 24) && c.read8(dst + dlen)) ++dlen;
@@ -762,12 +763,12 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = dst;
         return true;
     }
-    if (eq("strchr") || eq("strrchr")) {
+    if ((name[0] == 's' && eq("strchr")) || (name[0] == 's' && eq("strrchr"))) {
         uint64_t a = c.x[0];
         uint8_t target = (uint8_t)c.x[1];
         uint64_t res = 0;
         uint64_t i = 0;
-        bool is_strr = eq("strrchr");
+        bool is_strr = (name[0] == 's' && eq("strrchr"));
         while (i < (1ULL << 24)) {
             uint64_t w = c.read(a + i, 8);
             bool stop = false;
@@ -785,14 +786,14 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = res;
         return true;
     }
-    if (eq("strstr")) {
+    if ((name[0] == 's' && eq("strstr"))) {
         uint64_t a = c.x[0], b = c.x[1];
         std::string hay = read_str(a, 1 << 22), needle = read_str(b, 1 << 22);
         size_t pos = needle.empty() ? 0 : hay.find(needle);
         c.x[0] = (pos == std::string::npos) ? 0 : a + pos;
         return true;
     }
-    if (eq("strcasecmp")) {
+    if ((name[0] == 's' && eq("strcasecmp"))) {
         uint64_t a = c.x[0], b = c.x[1];
         int res = 0;
         for (uint64_t i = 0; i < (1ULL << 24); ++i) {
@@ -804,7 +805,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = (uint64_t)(int64_t)res;
         return true;
     }
-    if (eq("atoi") || eq("atol") || eq("strtol")) {
+    if ((name[0] == 'a' && eq("atoi")) || (name[0] == 'a' && eq("atol")) || (name[0] == 's' && eq("strtol"))) {
         std::string s = read_str(c.x[0], 256);
         long long v = 0;
         bool neg = false;
@@ -813,17 +814,17 @@ inline bool default_import(Context& c, const char* name) {
         if (i < s.size() && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; ++i; }
         for (; i < s.size() && std::isdigit((unsigned char)s[i]); ++i) v = v * 10 + (s[i] - '0');
         if (neg) v = -v;
-        if (eq("strtol")) {
+        if ((name[0] == 's' && eq("strtol"))) {
             if (c.x[1]) c.write(c.x[1], c.x[0] + i, 8);
             c.x[0] = (uint64_t)v;
         } else {
-            c.x[0] = eq("atoi") ? (uint64_t)(int64_t)(int32_t)v : (uint64_t)v;
+            c.x[0] = (name[0] == 'a' && eq("atoi")) ? (uint64_t)(int64_t)(int32_t)v : (uint64_t)v;
         }
         return true;
     }
-    if (eq("strdup") || eq("strndup")) {
+    if ((name[0] == 's' && eq("strdup")) || (name[0] == 's' && eq("strndup"))) {
         uint64_t src = c.x[0];
-        uint64_t lim = eq("strdup") ? (1ULL << 24) : c.x[1];
+        uint64_t lim = (name[0] == 's' && eq("strdup")) ? (1ULL << 24) : c.x[1];
         std::string s;
         for (uint64_t i = 0; i < lim; ++i) {
             uint8_t ch = c.read8(src + i);
@@ -833,7 +834,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = cstr_ptr(s);
         return true;
     }
-    if (eq("realloc")) {
+    if ((name[0] == 'r' && eq("realloc"))) {
         uint64_t p = c.x[0], size = c.x[1];
         if (!p || !size) { c.x[0] = p && !size ? p : alloc(size); return true; }
         uint64_t np = alloc(size);
@@ -850,7 +851,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = np;
         return true;
     }
-    if (eq("memchr")) {
+    if ((name[0] == 'm' && eq("memchr"))) {
         uint64_t a = c.x[0], n = c.x[2];
         uint8_t target = (uint8_t)c.x[1];
         uint64_t res = 0;
@@ -868,7 +869,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = res;
         return true;
     }
-    if (eq("bzero")) {
+    if ((name[0] == 'b' && eq("bzero"))) {
         uint64_t dst = c.x[0], n = c.x[1];
         uint64_t i = 0;
         while (i < n) {
@@ -882,7 +883,7 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = 0;
         return true;
     }
-    if (eq("bcmp")) {
+    if ((name[0] == 'b' && eq("bcmp"))) {
         uint64_t a = c.x[0], b = c.x[1], n = c.x[2];
         int res = 0;
         uint64_t i = 0;
@@ -905,68 +906,68 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = (uint64_t)(int64_t)res;
         return true;
     }
-    if (eq("__android_log_print")) {
+    if ((name[0] == '_' && eq("__android_log_print"))) {
         std::string tag = read_str(c.x[1], 256);
         std::string msg = read_str(c.x[2], 2048);
         std::fprintf(stderr, "[%s] %s\n", tag.c_str(), msg.c_str());
         c.x[0] = 0;
         return true;
     }
-    if (eq("__cxa_guard_acquire")) { c.x[0] = c.read8(c.x[0]) ? 0 : 1; return true; }
-    if (eq("__cxa_guard_release") || eq("__cxa_guard_abort")) {
+    if ((name[0] == '_' && eq("__cxa_guard_acquire"))) { c.x[0] = c.read8(c.x[0]) ? 0 : 1; return true; }
+    if ((name[0] == '_' && eq("__cxa_guard_release")) || (name[0] == '_' && eq("__cxa_guard_abort"))) {
         c.write8(c.x[0], 1);
         c.x[0] = 0;
         return true;
     }
-    if (eq("__cxa_atexit")) { c.x[0] = 0; return true; }
-    if (eq("__stack_chk_fail") || eq("__cxa_pure_virtual")) {
+    if ((name[0] == '_' && eq("__cxa_atexit"))) { c.x[0] = 0; return true; }
+    if ((name[0] == '_' && eq("__stack_chk_fail")) || (name[0] == '_' && eq("__cxa_pure_virtual"))) {
         c.halted = true;
         c.exit_code = 134;
         return true;
     }
-    if (eq("_Znwm") || eq("_Znam") || eq("_Znwj")) {
+    if ((name[0] == '_' && eq("_Znwm")) || (name[0] == '_' && eq("_Znam")) || (name[0] == '_' && eq("_Znwj"))) {
         c.x[0] = alloc(c.x[0]);
         return true;
     }
-    if (eq("_ZdlPv") || eq("_ZdaPv") || eq("_ZdlPvm") || eq("_ZdaPvm")) { return true; }
-    if (eq("pthread_mutex_lock") || eq("pthread_mutex_unlock") || eq("pthread_mutex_trylock") ||
-        eq("pthread_mutex_init") || eq("pthread_mutex_destroy") || eq("pthread_mutexattr_init") ||
-        eq("pthread_mutexattr_destroy") || eq("pthread_mutexattr_settype") ||
-        eq("pthread_cond_init") || eq("pthread_cond_destroy") || eq("pthread_cond_wait") ||
-        eq("pthread_cond_signal") || eq("pthread_cond_broadcast") || eq("pthread_once") ||
-        eq("sched_yield") || eq("usleep") || eq("sleep") || eq("nanosleep") || eq("close")) {
+    if ((name[0] == '_' && eq("_ZdlPv")) || (name[0] == '_' && eq("_ZdaPv")) || (name[0] == '_' && eq("_ZdlPvm")) || (name[0] == '_' && eq("_ZdaPvm"))) { return true; }
+    if ((name[0] == 'p' && eq("pthread_mutex_lock")) || (name[0] == 'p' && eq("pthread_mutex_unlock")) || (name[0] == 'p' && eq("pthread_mutex_trylock")) ||
+        (name[0] == 'p' && eq("pthread_mutex_init")) || (name[0] == 'p' && eq("pthread_mutex_destroy")) || (name[0] == 'p' && eq("pthread_mutexattr_init")) ||
+        (name[0] == 'p' && eq("pthread_mutexattr_destroy")) || (name[0] == 'p' && eq("pthread_mutexattr_settype")) ||
+        (name[0] == 'p' && eq("pthread_cond_init")) || (name[0] == 'p' && eq("pthread_cond_destroy")) || (name[0] == 'p' && eq("pthread_cond_wait")) ||
+        (name[0] == 'p' && eq("pthread_cond_signal")) || (name[0] == 'p' && eq("pthread_cond_broadcast")) || (name[0] == 'p' && eq("pthread_once")) ||
+        (name[0] == 's' && eq("sched_yield")) || (name[0] == 'u' && eq("usleep")) || (name[0] == 's' && eq("sleep")) || (name[0] == 'n' && eq("nanosleep")) || (name[0] == 'c' && eq("close"))) {
         c.x[0] = 0;
         return true;
     }
-    if (eq("clock_gettime") || eq("gettimeofday")) {
+    if ((name[0] == 'c' && eq("clock_gettime")) || (name[0] == 'g' && eq("gettimeofday"))) {
         if (c.x[1]) c.write(c.x[1], 0, 16);
         c.x[0] = 0;
         return true;
     }
-    if (eq("time")) {
+    if ((name[0] == 't' && eq("time"))) {
         uint64_t t = 1767225600ULL; // 2026-01-01 UTC
         if (c.x[0]) c.write(c.x[0], t, 8);
         c.x[0] = t;
         return true;
     }
-    if (eq("getenv")) { c.x[0] = 0; return true; }
-    if (eq("getpagesize") || eq("sysconf")) { c.x[0] = 4096; return true; }
-    if (eq("dlopen") || eq("dlsym") || eq("dlclose") || eq("dlerror")) { c.x[0] = 0; return true; }
-    if (eq("__errno")) { c.x[0] = 0x3FF00000ULL; return true; }
-    if (eq("srand")) { c.rng_state = (uint32_t)c.x[0] ? (uint32_t)c.x[0] : 1; return true; }
-    if (eq("rand")) {
+    if ((name[0] == 'g' && eq("getenv"))) { c.x[0] = 0; return true; }
+    if ((name[0] == 'g' && eq("getpagesize")) || (name[0] == 's' && eq("sysconf"))) { c.x[0] = 4096; return true; }
+    if ((name[0] == 'd' && eq("dlopen")) || (name[0] == 'd' && eq("dlsym")) || (name[0] == 'd' && eq("dlclose")) || (name[0] == 'd' && eq("dlerror"))) { c.x[0] = 0; return true; }
+    if ((name[0] == '_' && eq("__errno"))) { c.x[0] = 0x3FF00000ULL; return true; }
+    if ((name[0] == 's' && eq("srand"))) { c.rng_state = (uint32_t)c.x[0] ? (uint32_t)c.x[0] : 1; return true; }
+    if ((name[0] == 'r' && eq("rand"))) {
         c.rng_state = c.rng_state * 1103515245u + 12345u;
         c.x[0] = (c.rng_state >> 16) & 0x7FFF;
         return true;
     }
-    if (eq("isspace") || eq("isdigit") || eq("isalpha") || eq("isalnum") ||
-        eq("toupper") || eq("tolower")) {
+    if ((name[0] == 'i' && eq("isspace")) || (name[0] == 'i' && eq("isdigit")) || (name[0] == 'i' && eq("isalpha")) || (name[0] == 'i' && eq("isalnum")) ||
+        (name[0] == 't' && eq("toupper")) || (name[0] == 't' && eq("tolower"))) {
         unsigned char ch = (unsigned char)c.x[0];
-        if (eq("isspace")) c.x[0] = std::isspace(ch) ? 1 : 0;
-        else if (eq("isdigit")) c.x[0] = std::isdigit(ch) ? 1 : 0;
-        else if (eq("isalpha")) c.x[0] = std::isalpha(ch) ? 1 : 0;
-        else if (eq("isalnum")) c.x[0] = std::isalnum(ch) ? 1 : 0;
-        else if (eq("toupper")) c.x[0] = (uint64_t)std::toupper(ch);
+        if ((name[0] == 'i' && eq("isspace"))) c.x[0] = std::isspace(ch) ? 1 : 0;
+        else if ((name[0] == 'i' && eq("isdigit"))) c.x[0] = std::isdigit(ch) ? 1 : 0;
+        else if ((name[0] == 'i' && eq("isalpha"))) c.x[0] = std::isalpha(ch) ? 1 : 0;
+        else if ((name[0] == 'i' && eq("isalnum"))) c.x[0] = std::isalnum(ch) ? 1 : 0;
+        else if ((name[0] == 't' && eq("toupper"))) c.x[0] = (uint64_t)std::toupper(ch);
         else c.x[0] = (uint64_t)std::tolower(ch);
         return true;
     }
@@ -1015,15 +1016,15 @@ inline bool default_import(Context& c, const char* name) {
         }
         return out;
     };
-    if (eq("printf")) {
+    if ((name[0] == 'p' && eq("printf"))) {
         std::string out = format_args(read_str(c.x[0], 4096), 1);
         std::fputs(out.c_str(), stdout);
         std::fflush(stdout);
         c.x[0] = (uint64_t)out.size();
         return true;
     }
-    if (eq("snprintf") || eq("sprintf")) {
-        bool bounded = eq("snprintf");
+    if ((name[0] == 's' && eq("snprintf")) || (name[0] == 's' && eq("sprintf"))) {
+        bool bounded = (name[0] == 's' && eq("snprintf"));
         uint64_t dst = c.x[0];
         uint64_t lim = bounded ? c.x[1] : (1ULL << 24);
         std::string out = format_args(read_str(c.x[bounded ? 2 : 1], 4096), bounded ? 3 : 2);
@@ -1042,10 +1043,10 @@ inline bool default_import(Context& c, const char* name) {
         c.x[0] = (uint64_t)out.size();
         return true;
     }
-    if (eq("atoll") || eq("strtoll") || eq("strtoul")) {
+    if ((name[0] == 'a' && eq("atoll")) || (name[0] == 's' && eq("strtoll")) || (name[0] == 's' && eq("strtoul"))) {
         std::string s = read_str(c.x[0], 256);
         unsigned base = 10;
-        if (eq("strtoul")) {
+        if ((name[0] == 's' && eq("strtoul"))) {
             base = (unsigned)c.x[2];
             if (base == 0) base = 10;
             if (base < 2 || base > 36) base = 10;
@@ -1066,7 +1067,7 @@ inline bool default_import(Context& c, const char* name) {
             v = v * base + (unsigned)d;
         }
         if (neg) v = (unsigned long long)(-(long long)v);
-        if (eq("strtoll") || eq("strtoul")) {
+        if ((name[0] == 's' && eq("strtoll")) || (name[0] == 's' && eq("strtoul"))) {
             if (c.x[1]) c.write(c.x[1], c.x[0] + (uint64_t)i, 8);
         }
         c.x[0] = (uint64_t)v;
