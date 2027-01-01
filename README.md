@@ -140,6 +140,14 @@ On Windows with MSVC (run from an "x64 Native Tools Command Prompt"):
 cl /nologo /O2 /std:c++17 /EHsc main.cpp libil2cpp.cpp
 ```
 
+## Project site
+
+A simple project site is available at:
+
+https://yousefashraf4.github.io/ARM64Recomp/
+
+It is built from the `docs/` folder and deployed with GitHub Pages.
+
 ## Browser interface
 
 ARM64Recomp also has a local web UI. It uses only the Python standard library.

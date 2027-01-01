@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARM64Recomp</title>
+<style>
+  :root { --bg:#f6f8fc; --panel:#ffffff; --ink:#172033; --muted:#5b667a; --line:#dbe1ec; --accent:#2b59c3; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.6 system-ui, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#172033; color:#fff; padding:28px 24px; }
+  header h1 { margin:0; font-size:30px; }
+  header p { margin:8px 0 0; color:#c8d1e3; max-width:860px; }
+  main { max-width:980px; margin:0 auto; padding:24px; display:grid; gap:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:20px; }
+  h2 { margin:0 0 10px; font-size:20px; }
+  h3 { margin:14px 0 6px; font-size:16px; }
+  code, pre { font-family: ui-monospace, Consolas, monospace; }
+  pre { background:#0f172a; color:#dbe7ff; padding:14px; border-radius:8px; overflow:auto; }
+  ul { margin:8px 0 0 20px; }
+  li { margin:4px 0; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; padding:9px 14px; border-radius:8px; }
+  .btn.sec { background:#e8edf8; color:#1d3f8f; }
+  .small { color:var(--muted); font-size:14px; }
+  @media (max-width: 640px) { header h1 { font-size:24px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ARM64Recomp</h1>
+  <p>Reverse engineering and native recompilation toolkit for Android APKs. Inspect APKs, DEX files and ARM64 libraries, then recompile AArch64 code to C++17.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Quick start</h2>
+    <p>Run the tool from the repository. No packages are needed.</p>
+    <pre>python -m arm64recomp info game.apk
+python -m arm64recomp web</pre>
+    <p class="small">The web command starts a local server and opens your browser.</p>
+    <div class="row">
+      <a class="btn" href="https://github.com/YousefAshraf4/ARM64Recomp">GitHub repository</a>
+      <a class="btn sec" href="http://127.0.0.1:8080" target="_blank" rel="noopener">Open local web UI</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Web interface</h2>
+    <p>Start the built-in web UI with one command:</p>
+    <pre>python -m arm64recomp web
+# or choose a port
+python -m arm64recomp web --port 8080</pre>
+    <p>Then open <code>http://127.0.0.1:8080</code>. Upload an APK or ARM64 <code>.so</code> file and use the tools from the page.</p>
+    <ul>
+      <li>APK: app info, manifest XML, native library list, DEX classes and bytecode.</li>
+      <li>ELF: library info, symbols, function list, disassembly, C++17 recompile.</li>
+      <li>Download the generated <code>.cpp</code> and <code>arm64_runtime.hpp</code> files.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Install</h2>
+    <pre>git clone https://github.com/YousefAshraf4/ARM64Recomp.git
+cd ARM64Recomp
+python -m arm64recomp --help</pre>
+    <p>Requirements: Python 3.10 or newer. A C++17 compiler is needed to build generated output.</p>
+  </section>
+
+  <section class="card">
+    <h2>Common commands</h2>
+    <pre>python -m arm64recomp info game.apk
+python -m arm64recomp manifest game.apk -o manifest.xml
+python -m arm64recomp libs game.apk
+python -m arm64recomp dex game.apk --code onCreate
+python -m arm64recomp functions lib/arm64-v8a/libexample.so
+python -m arm64recomp recompile lib/arm64-v8a/libexample.so -o port/libexample.cpp</pre>
+  </section>
+
+  <section class="card">
+    <h2>Self-hosted site</h2>
+    <p>This page is hosted with GitHub Pages from the <code>docs</code> folder in the repository.</p>
+  </section>
+</main>
+</body>
+</html>
