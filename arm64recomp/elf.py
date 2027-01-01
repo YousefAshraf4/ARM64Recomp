@@ -478,12 +478,16 @@ class Elf64:
         return (vaddr - seg.vaddr) + n <= seg.filesz
 
     def func_symbols(self) -> list[Symbol]:
-        seen: dict[int, Symbol] = {}
-        for sym in self.dynsyms + self.symbols:
-            if sym.is_func and self.is_code_address(sym.value):
-                if sym.value not in seen or (not seen[sym.value].name and sym.name):
-                    seen[sym.value] = sym
-        return sorted(seen.values(), key=lambda s: s.value)
+        cached = getattr(self, "_func_symbols", None)
+        if cached is None:
+            seen: dict[int, Symbol] = {}
+            for sym in self.dynsyms + self.symbols:
+                if sym.is_func and self.is_code_address(sym.value):
+                    if sym.value not in seen or (not seen[sym.value].name and sym.name):
+                        seen[sym.value] = sym
+            cached = sorted(seen.values(), key=lambda s: s.value)
+            self._func_symbols = cached
+        return cached
 
     def imports(self) -> list[str]:
         names = []
