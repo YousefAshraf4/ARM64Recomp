@@ -1136,17 +1136,23 @@ inline bool default_import(Context& c, const char* name) {
     }
     if ((name[0] == 'a' && eq("atoll")) || (name[0] == 's' && eq("strtoll")) || (name[0] == 's' && eq("strtoul"))) {
         std::string s = read_str(c.x[0], 256);
+        bool is_strto = (name[0] == 's' && (eq("strtoll") || eq("strtoul")));
         unsigned base = 10;
-        if ((name[0] == 's' && eq("strtoul"))) {
-            base = (unsigned)c.x[2];
-            if (base == 0) base = 10;
-            if (base < 2 || base > 36) base = 10;
-        }
         size_t i = 0;
         while (i < s.size() && std::isspace((unsigned char)s[i])) ++i;
         bool neg = false;
         if (i < s.size() && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; ++i; }
-        if (base == 16 && i + 1 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) i += 2;
+        if (is_strto) {
+            base = (unsigned)c.x[2];
+            if (base == 0) {
+                if (i + 1 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) base = 16;
+                else if (i < s.size() && s[i] == '0') base = 8;
+                else base = 10;
+            }
+            if (base < 2 || base > 36) base = 10;
+            if (base == 16 && i + 1 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) i += 2;
+        }
+        size_t digits_start = i;
         unsigned long long v = 0;
         for (; i < s.size(); ++i) {
             char ch = s[i];
@@ -1158,8 +1164,9 @@ inline bool default_import(Context& c, const char* name) {
             v = v * base + (unsigned)d;
         }
         if (neg) v = (unsigned long long)(-(long long)v);
-        if ((name[0] == 's' && eq("strtoll")) || (name[0] == 's' && eq("strtoul"))) {
-            if (c.x[1]) c.write(c.x[1], c.x[0] + (uint64_t)i, 8);
+        if (is_strto) {
+            uint64_t end = i > digits_start ? c.x[0] + (uint64_t)i : c.x[0];
+            if (c.x[1]) c.write(c.x[1], end, 8);
         }
         c.x[0] = (uint64_t)v;
         return true;

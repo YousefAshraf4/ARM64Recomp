@@ -1873,6 +1873,38 @@ int main() {
         for (size_t i = 0; i <= 2; ++i) c.write8(0x63320 + i, (uint8_t)num[i]);
         c.x[0] = 0x63320; c.x[1] = 0; c.x[2] = 10;
         CHECK(a64::default_import(c, "strtoul") && c.x[0] == 42);
+        const char* hex = "  -0x1f";
+        for (size_t i = 0; i <= std::strlen(hex); ++i) c.write8(0x63340 + i, (uint8_t)hex[i]);
+        c.x[0] = 0x63340; c.x[1] = 0x63380; c.x[2] = 0;
+        CHECK(a64::default_import(c, "strtoll") && c.x[0] == (uint64_t)-31);
+        CHECK(c.read(0x63380, 8) == 0x63340 + std::strlen(hex));
+    }
+    {
+        // cross-page and misaligned copies
+        a64::Context c;
+        const char* src = "cross-page-copy";
+        size_t slen = std::strlen(src);
+        for (size_t i = 0; i <= slen; ++i) c.write8(0x64001 + i, (uint8_t)src[i]);
+        c.x[0] = 0x65003; c.x[1] = 0x64001;
+        CHECK(a64::default_import(c, "strcpy") && c.x[0] == 0x65003);
+        bool ok = true;
+        for (size_t i = 0; i <= slen; ++i)
+            if (c.read8(0x65003 + i) != (uint8_t)src[i]) ok = false;
+        CHECK(ok);
+        for (unsigned i = 0; i < 500; ++i) c.write8(0x64100 + i, (uint8_t)(i * 7 + 3));
+        c.x[0] = 0x65F00; c.x[1] = 0x64100; c.x[2] = 500;
+        CHECK(a64::default_import(c, "memcpy") && c.x[0] == 0x65F00);
+        ok = true;
+        for (unsigned i = 0; i < 500; ++i)
+            if (c.read8(0x65F00 + i) != (uint8_t)(i * 7 + 3)) ok = false;
+        CHECK(ok);
+        for (unsigned i = 0; i < 4200; ++i) c.write8(0x67000 + i, (uint8_t)(i * 13 + 5));
+        c.x[0] = 0x67010; c.x[1] = 0x67000; c.x[2] = 4200;
+        CHECK(a64::default_import(c, "memmove") && c.x[0] == 0x67010);
+        ok = true;
+        for (unsigned i = 0; i < 4200; ++i)
+            if (c.read8(0x67010 + i) != (uint8_t)(i * 13 + 5)) ok = false;
+        CHECK(ok);
     }
     if (failures == 0) std::printf("HARNESS OK\n");
     return failures ? 1 : 0;
