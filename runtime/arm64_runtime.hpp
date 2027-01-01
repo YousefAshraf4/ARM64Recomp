@@ -609,7 +609,16 @@ inline bool default_import(Context& c, const char* name) {
         uint64_t dst = c.x[0], src = c.x[1], n = c.x[2];
         bool overlap = dst > src && dst < src + n;
         if (overlap) {
-            for (uint64_t i = n; i > 0; --i) c.write8(dst + i - 1, c.read8(src + i - 1));
+            uint64_t i = n;
+            while (i > 0) {
+                unsigned off = (unsigned)((dst + i) & 0xFFF);
+                uint64_t chunk = off ? off : 4096u;
+                if (chunk > i) chunk = i;
+                std::memmove(c.page(dst + i - chunk) + ((dst + i - chunk) & 0xFFF),
+                             c.page(src + i - chunk) + ((src + i - chunk) & 0xFFF),
+                             (size_t)chunk);
+                i -= chunk;
+            }
         } else {
             uint64_t i = 0;
             while (i < n) {
