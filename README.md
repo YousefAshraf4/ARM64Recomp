@@ -205,6 +205,8 @@ with offset, pre-index, post-index, unscaled and register-offset modes);
 post-index (immediate or register, with writeback); `LD1`/`ST1` single
 structure (lane load/store) with no offset or post-index; `DUP` (general and
 element), `INS` (general), `UMOV`;
+table lookup `TBL`/`TBX` (one to four registers); dot products `SDOT`/`UDOT`
+(vector and by element); complex arithmetic `FCADD`/`FCMLA`;
 `MOVI`/`MVNI`/`ORR`/`BIC` modified immediate; vector `ADD`/`SUB`, `MUL`/`MLA`/
 `MLS`, `SMAX`/`SMIN`/`UMAX`/`UMIN`, compares (`CMEQ`/`CMGT`/`CMGE`/`CMHI`/
 `CMHS`/`CMTST`), logical (`AND`/`BIC`/`ORR`/`ORN`/`EOR`/`BSL`/`BIT`/`BIF`),
@@ -242,10 +244,9 @@ Generated code is emitted as straight-line C++ with `goto` for internal
 branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
-Not supported yet: several NEON/SIMD instructions (rounding halving and
-pairwise long arithmetic, half-precision 16-bit floating point, dot product by
-element, table lookup by element, complex arithmetic, cryptography), pointer
-authentication, and some system instructions.
+Not supported yet: several NEON/SIMD instructions (half-precision 16-bit
+floating point, cryptography), pointer authentication, and some system
+instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap
