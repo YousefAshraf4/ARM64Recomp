@@ -155,6 +155,13 @@ def disasm(ins: Insn) -> str:
     if k == "vec_shift_imm":
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, #{ins.imm}"
+    if k == "vec_shift_reg":
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k == "vec_shift_long":
+        tb = _vec_type(ins.size, ins.option)
+        td = _vec_type(ins.size * 2, 1)
+        return f"{ins.name} v{ins.rd}.{td}, v{ins.rn}.{tb}, #{ins.imm}"
     if k == "vec_fp_bin":
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"

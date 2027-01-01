@@ -1124,6 +1124,51 @@ inline void vec_ldst_multi(Context* c, unsigned rt, uint64_t addr, unsigned bits
     }
 }
 
+inline void vec_shift_reg(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                          unsigned bits, bool q, bool is_unsigned) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t a, uint64_t b) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t x = (a >> sh) & mask;
+            int shift = (int)(int8_t)((b >> sh) & 0xFF);
+            uint64_t r;
+            if (shift >= 0) {
+                r = shift >= 64 ? 0 : ((x << shift) & mask);
+            } else {
+                unsigned rs = (unsigned)(-shift);
+                if (rs >= 64) r = (!is_unsigned && vec_sext(x, bits) < 0) ? mask : 0;
+                else if (is_unsigned) r = x >> rs;
+                else r = (uint64_t)(vec_sext(x, bits) >> rs) & mask;
+            }
+            out |= (r & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn], c->v[rm]);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_shift_long(Context* c, unsigned rd, unsigned rn, unsigned bits,
+                           bool part, unsigned shift, bool is_unsigned) {
+    uint64_t src = part ? c->vhi[rn] : c->v[rn];
+    unsigned esize = bits, dsize = bits * 2;
+    unsigned elements = 64 / esize;
+    uint64_t emask = vec_elem_mask(esize), dmask = vec_elem_mask(dsize);
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t ev = (src >> (e * esize)) & emask;
+        uint64_t v = is_unsigned ? ev : ((uint64_t)vec_sext(ev, esize) & dmask);
+        uint64_t r = (v << shift) & dmask;
+        unsigned bp = e * dsize;
+        if (bp < 64) lo |= r << bp;
+        else hi |= r << (bp - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+
 inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }
 inline uint64_t trunc_sf(uint64_t v, int sf) { return sf ? v : (v & 0xFFFFFFFFULL); }
 inline int64_t sext_sf(uint64_t v, int sf) {

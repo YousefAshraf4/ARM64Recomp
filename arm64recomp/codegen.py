@@ -457,6 +457,18 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         go(next_pc)
         return
 
+    if k == "vec_shift_reg":
+        q = "true" if ins.option else "false"
+        uns = "true" if ins.name == "ushl" else "false"
+        out.append(f"a64::vec_shift_reg(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {uns});")
+        go(next_pc)
+        return
+    if k == "vec_shift_long":
+        q = "true" if ins.option else "false"
+        uns = "true" if ins.name.startswith("ushll") else "false"
+        out.append(f"a64::vec_shift_long(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {ins.imm}, {uns});")
+        go(next_pc)
+        return
     if k == "vec_fp_bin":
         q = "true" if ins.option else "false"
         out.append(f"a64::vec_fp_op(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_FP_OP[ins.name]});")

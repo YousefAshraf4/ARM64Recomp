@@ -418,6 +418,20 @@ def build_libso() -> bytes:
     put(0x12C8, 0x4C9FA821)              # st1 {v1.4s, v2.4s}, [x1], #32
     put(0x12CC, 0x4C9F7820)              # st1 {v0.4s}, [x1], #16
     put(0x12D0, RET)
+    # vec_shift2 at 0x12E0: sshl/ushl (register) and sshll/ushll/sshll2 (immediate long)
+    put(0x12E0, 0x4E040C00)              # dup v0.4s, w0
+    put(0x12E4, 0x4E040C21)              # dup v1.4s, w1
+    put(0x12E8, 0x4EA14402)              # sshl v2.4s, v0.4s, v1.4s
+    put(0x12EC, 0x6EA14403)              # ushl v3.4s, v0.4s, v1.4s
+    put(0x12F0, 0x0F22A404)              # sshll v4.2d, v0.2s, #2
+    put(0x12F4, 0x2F21A405)              # ushll v5.2d, v0.2s, #1
+    put(0x12F8, 0x4F20A406)              # sshll2 v6.2d, v0.4s, #0
+    put(0x12FC, 0x4E083C83)              # umov x3, v4.d[0]
+    put(0x1300, 0x4E083CA4)              # umov x4, v5.d[0]
+    put(0x1304, 0x4E183CC5)              # umov x5, v6.d[1]
+    put(0x1308, 0x0E043C46)              # umov w6, v2.s[0]
+    put(0x130C, 0x0E043C67)              # umov w7, v3.s[0]
+    put(0x1310, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -462,6 +476,7 @@ def build_libso() -> bytes:
     i_sysreg = dstr("sysreg_test")
     i_vfp = dstr("vec_fp")
     i_vldstm = dstr("ldst_multi")
+    i_vshift2 = dstr("vec_shift2")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -492,6 +507,7 @@ def build_libso() -> bytes:
     dynsym += sym(i_sysreg, 0x12, 1, 0x1260, 0x1C)
     dynsym += sym(i_vfp, 0x12, 1, 0x1280, 0x3C)
     dynsym += sym(i_vldstm, 0x12, 1, 0x12C0, 0x14)
+    dynsym += sym(i_vshift2, 0x12, 1, 0x12E0, 0x34)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -916,6 +932,17 @@ int main() {
         for (uint64_t i = 0; i < 4; ++i) CHECK(c.read(0x25020 + i * 4, 4) == 0x11111111ULL * (i + 1));
     }
     {
+        // SSHL/USHL register shifts and SSHLL/USHLL long immediate shifts
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 5; c.x[1] = 0xFE;  // shift -2 (arithmetic/unsigned right by 2)
+        arm64recomp::call_function(&c, 0x12E0);
+        CHECK(c.unsupported == 0);
+        CHECK((uint32_t)c.x[6] == 1u && (uint32_t)c.x[7] == 1u);
+        CHECK(c.x[3] == 20ULL && c.x[4] == 10ULL && c.x[5] == 5ULL);
+        CHECK(c.v[2] == 0x0000000100000001ULL && c.vhi[2] == 0x0000000100000001ULL);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -1077,6 +1104,11 @@ def main() -> int:
                  "fsqrt v8.4s, v5.4s", "fcmgt v9.4s, v2.4s, v0.4s",
                  "fcvtzs v10.4s, v2.4s"]:
         assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_shift2")
+    for line in ["sshl v2.4s, v0.4s, v1.4s", "ushl v3.4s, v0.4s, v1.4s",
+                 "sshll v4.2d, v0.2s, #2", "ushll v5.2d, v0.2s, #1",
+                 "sshll2 v6.2d, v0.4s, #0", "umov x3, v4.d[0]", "umov x5, v6.d[1]"]:
+        assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -1090,7 +1122,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 23 functions" in r.stdout, r.stdout
+    assert "Recompiled 24 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"

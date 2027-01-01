@@ -661,6 +661,38 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rn = (word >> 5) & 31
         return done("vec_shift_imm", kind_name)
 
+    # ---- NEON: variable shift (SSHL/USHL, vector) -------------------------
+    if (word & 0xBF20FC00) in (0x0E204400, 0x2E204400):
+        size = (word >> 22) & 3
+        q = (word >> 30) & 1
+        if size == 3 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_shift_reg", "ushl" if (word & 0x20000000) else "sshl")
+
+    # ---- NEON: shift left long (SSHLL/USHLL, immediate) -------------------
+    if (word & 0xBF80FC00) in (0x0F00A400, 0x2F00A400):
+        immh = (word >> 19) & 0xF
+        immb = (word >> 16) & 7
+        if immh == 0 or (immh & 8):
+            return done("unsupported", ".inst", False)
+        esize = 8 << (immh.bit_length() - 1)
+        shift = ((immh << 3) | immb) - esize
+        if shift < 0 or shift >= esize:
+            return done("unsupported", ".inst", False)
+        part = (word >> 30) & 1
+        i.size = esize
+        i.option = part
+        i.imm = shift
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        base = "ushll" if (word & 0x20000000) else "sshll"
+        return done("vec_shift_long", base + ("2" if part else ""))
+
     # ---- NEON: DUP (general) ---------------------------------------------
     if (word & 0xAEE0FC00) == 0x0E000C00:
         imm5 = (word >> 16) & 31
