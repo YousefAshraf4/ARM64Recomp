@@ -22,7 +22,8 @@ constexpr uint32_t FLAG_V = 1u << 28;
 
 struct Context {
     uint64_t x[31];
-    uint64_t v[32]; // FP/SIMD registers (low 64 bits)
+    uint64_t v[32];   // FP/SIMD registers (low 64 bits)
+    uint64_t vhi[32]; // SIMD registers (high 64 bits)
     uint64_t sp = 0;
     uint32_t flags = 0;
     uint64_t pc = 0;
@@ -51,6 +52,7 @@ struct Context {
     Context() {
         std::memset(x, 0, sizeof(x));
         std::memset(v, 0, sizeof(v));
+        std::memset(vhi, 0, sizeof(vhi));
     }
     void call_import(uint64_t at, const char* name);
 
@@ -121,6 +123,55 @@ struct Context {
         }
     }
 };
+
+// ---- SIMD vector helpers (64-bit D or 128-bit Q registers) --------------
+inline void load_vec(Context* c, unsigned reg, uint64_t addr, unsigned bytes) {
+    if (bytes == 16) {
+        c->v[reg] = c->read(addr, 8);
+        c->vhi[reg] = c->read(addr + 8, 8);
+    } else {
+        c->v[reg] = c->read(addr, bytes);
+        c->vhi[reg] = 0;
+    }
+}
+inline void store_vec(Context* c, unsigned reg, uint64_t addr, unsigned bytes) {
+    if (bytes == 16) {
+        c->write(addr, c->v[reg], 8);
+        c->write(addr + 8, c->vhi[reg], 8);
+    } else {
+        c->write(addr, c->v[reg], bytes);
+    }
+}
+inline uint64_t vec_repeat(uint64_t val, unsigned bits) {
+    uint64_t mask = bits >= 64 ? ~0ULL : ((1ULL << bits) - 1);
+    uint64_t x = val & mask;
+    uint64_t out = 0;
+    for (unsigned shift = 0; shift < 64; shift += bits) out |= x << shift;
+    return out;
+}
+inline void vec_dup(Context* c, unsigned rd, uint64_t val, unsigned bits, bool q) {
+    uint64_t lo = vec_repeat(val, bits);
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? lo : 0;
+}
+inline void vec_binop(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                      unsigned bits, bool is_sub, bool q) {
+    uint64_t mask = bits >= 64 ? ~0ULL : ((1ULL << bits) - 1);
+    auto one = [&](uint64_t a, uint64_t b) {
+        uint64_t out = 0;
+        for (unsigned shift = 0; shift < 64; shift += bits) {
+            uint64_t x = (a >> shift) & mask;
+            uint64_t y = (b >> shift) & mask;
+            uint64_t r = is_sub ? (x - y) : (x + y);
+            out |= (r & mask) << shift;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn], c->v[rm]);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
 
 // Small built-in libc stubs for common imported functions. Return false when the
 // import is unknown, so the caller can log it or use import_hook.

@@ -354,6 +354,46 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         go(next_pc)
         return
 
+    # ---- SIMD vectors -----------------------------------------------------
+    if k == "vec_ldst":
+        out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
+        if ins.name == "str":
+            out.append(f"a64::store_vec(c, {ins.rd}, addr, 16);")
+        else:
+            out.append(f"a64::load_vec(c, {ins.rd}, addr, 16);")
+        go(next_pc)
+        return
+    if k in ("vec_ldp", "vec_stp"):
+        if ins.wback == 2:
+            out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true);")
+            out.append(f"uint64_t newbase = addr + (int64_t)({ins.imm});")
+        elif ins.wback == 1:
+            out.append(f"uint64_t newbase = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
+            out.append("uint64_t addr = newbase;")
+        else:
+            out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
+        if ins.name == "stp":
+            out.append(f"a64::store_vec(c, {ins.rd}, addr, {ins.size});")
+            out.append(f"a64::store_vec(c, {ins.rt2}, addr + {ins.size}, {ins.size});")
+        else:
+            out.append(f"a64::load_vec(c, {ins.rd}, addr, {ins.size});")
+            out.append(f"a64::load_vec(c, {ins.rt2}, addr + {ins.size}, {ins.size});")
+        if ins.wback:
+            out.append(rs(ins.rn, "newbase", True))
+        go(next_pc)
+        return
+    if k == "vec_dup":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_dup(c, {ins.rd}, {rg(ins.rn)}, {ins.size}, {q});")
+        go(next_pc)
+        return
+    if k == "vec_bin":
+        q = "true" if ins.option else "false"
+        sub = "true" if ins.name == "sub" else "false"
+        out.append(f"a64::vec_binop(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {sub}, {q});")
+        go(next_pc)
+        return
+
     # ---- thread pointer and atomics ---------------------------------------
     if k == "mrs_tpidr":
         out.append(rs(ins.rd, "c->tpidr"))

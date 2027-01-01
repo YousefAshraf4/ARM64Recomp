@@ -176,6 +176,12 @@ Floating point (single `S` and double `D`): `FMOV` (register, GPR and FP),
 `SCVTF`, `UCVTF`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`,
 `FCVTZS`/`ZU`, `FCVTAS`/`AU`, and scalar `LDR`/`STR` of `S`/`D` registers
 (unsigned offset, unscaled, pre-index and post-index).
+NEON/SIMD basics: 128-bit `LDR`/`STR Q` and `LDP`/`STP` (Q, D and S
+registers with offset, pre-index and post-index modes), vector `ADD`/`SUB`
+on 8, 16, 32 and 64-bit lanes (64-bit D and 128-bit Q forms), and `DUP`
+(general) for 8, 16, 32 and 64-bit elements. SIMD registers use `Context::v`
+for the low 64 bits and `Context::vhi` for the high 64 bits.
+
 System: `NOP`, `PRFM` prefetch hints, hints and memory barriers (as no-ops),
 `SVC` (logged), `MRS`/`MSR` for `TPIDR_EL0` (thread pointer).
 Atomics: `LDXR`, `LDAXR`, `STXR`, `STLXR`, `LDAR`, `STLR` (single-threaded

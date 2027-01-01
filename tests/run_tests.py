@@ -340,6 +340,17 @@ def build_libso() -> bytes:
     # prefetch at 0x1160: prfm pldl1keep, [x0] ; ret (prefetch is a no-op)
     put(0x1160, 0xF9800000)
     put(0x1164, RET)
+    # vec_test at 0x1170: NEON dup/add, Q load/store and pair load/store
+    put(0x1170, 0x4E040C00)              # dup v0.4s, w0
+    put(0x1174, 0x4E040C21)              # dup v1.4s, w1
+    put(0x1178, 0x4EA18400)              # add v0.4s, v0.4s, v1.4s
+    put(0x117C, 0x3D800040)              # str q0, [x2]
+    put(0x1180, 0x3DC00043)              # ldr q3, [x2]
+    put(0x1184, 0xAD008C43)              # stp q3, q3, [x2, #16]
+    put(0x1188, 0xAD409444)              # ldp q4, q5, [x2, #16]
+    put(0x118C, 0x0EA18406)              # add v6.2s, v0.2s, v1.2s
+    put(0x1190, 0xFD001846)              # str d6, [x2, #0x30]
+    put(0x1194, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -376,6 +387,7 @@ def build_libso() -> bytes:
     i_fma = dstr("fma_s")
     i_data = dstr("data_sym")
     i_prfm = dstr("prefetch")
+    i_vec = dstr("vec_test")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -398,6 +410,7 @@ def build_libso() -> bytes:
     dynsym += sym(i_fma, 0x12, 1, 0x1150, 8)
     dynsym += sym(i_data, 0x11, 1, 0x1200, 8)  # index 15: data symbol
     dynsym += sym(i_prfm, 0x12, 1, 0x1160, 8)
+    dynsym += sym(i_vec, 0x12, 1, 0x1170, 0x28)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -701,6 +714,20 @@ int main() {
         CHECK(c.x[0] == 0x1000);
     }
     {
+        // NEON vectors: dup/add, Q load/store and pair load/store
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 3; c.x[1] = 4; c.x[2] = 0x20000;
+        arm64recomp::call_function(&c, 0x1170);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x20000, 4) == 7 && c.read(0x2000C, 4) == 7);
+        CHECK(c.read(0x20010, 4) == 7 && c.read(0x20020, 4) == 7);
+        CHECK(c.v[4] == 0x0000000700000007ULL && c.vhi[4] == 0x0000000700000007ULL);
+        CHECK(c.v[5] == 0x0000000700000007ULL);
+        CHECK(c.v[6] == 0x0000000B0000000BULL && c.vhi[6] == 0);
+        CHECK(c.read(0x20030, 8) == 0x0000000B0000000BULL);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -832,6 +859,10 @@ def main() -> int:
     assert "fmadd s0, s0, s1, s2" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "prefetch")
     assert "prfm" in r.stdout and "ret" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_test")
+    assert "dup v0.4s, w0" in r.stdout, r.stdout
+    assert "add v0.4s, v0.4s, v1.4s" in r.stdout, r.stdout
+    assert "stp q3, q3, [x2, #0x10]" in r.stdout, r.stdout
     r = cli("strings", str(so_path), "--grep", "libdemo")
     assert "libdemo.so" in r.stdout and "0x" in r.stdout, r.stdout
     print("PASS disasm + strings")
@@ -841,7 +872,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 15 functions" in r.stdout, r.stdout
+    assert "Recompiled 16 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"

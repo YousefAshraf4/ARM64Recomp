@@ -282,13 +282,31 @@ def parse_insn(word: int, addr: int) -> Insn:
             return done("ret", "ret")
         return done("unsupported", "branch_reg", False)
 
-    # ---- Load/store pair --------------------------------------------------
-    if ((word >> 27) & 7) == 5 and ((word >> 26) & 1) == 0 and ((word >> 25) & 1) == 0:
+    # ---- Load/store pair (integer or SIMD&FP) -----------------------------
+    if ((word >> 27) & 7) == 5 and ((word >> 25) & 1) == 0:
         opc = (word >> 30) & 3
         op2 = (word >> 23) & 3
         L = (word >> 22) & 1
+        V = (word >> 26) & 1
         imm7 = sext((word >> 15) & 0x7F, 7)
         i.rt2 = (word >> 10) & 31
+        if V:
+            if opc == 3:
+                return done("unsupported", ".inst", False)
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            i.size = (4, 8, 16)[opc]
+            i.imm = imm7 * i.size
+            if op2 == 1:
+                i.wback = 2
+            elif op2 == 3:
+                i.wback = 1
+            elif op2 == 2:
+                i.wback = 0
+            else:
+                return done("unsupported", ".inst", False)
+            i.sp_rn = True
+            return done("vec_ldp" if L else "vec_stp", "ldp" if L else "stp")
         if opc == 3:
             return done("unsupported", ".inst", False)
         if opc == 0:
@@ -335,6 +353,45 @@ def parse_insn(word: int, addr: int) -> Insn:
     # ---- Prefetch hints (no-ops on PC) ------------------------------------
     if (word & 0xFFC00000) in (0xF9800000, 0xF8800000):
         return done("nop", "prfm")
+
+    # ---- SIMD 128-bit loads and stores (LDR/STR Q, unsigned offset) ------
+    if (word & 0xFF800000) in (0x3D800000, 0x3DC00000):
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.imm = ((word >> 10) & 0xFFF) * 16
+        i.size = 16
+        i.sp_rn = True
+        return done("vec_ldst", "ldr" if (word & 0x00400000) else "str")
+
+    # ---- NEON: vector add/sub (64-bit and 128-bit) -----------------------
+    if (word & 0x3F20FC00) == 0x0E208400 or (word & 0x3F20FC00) == 0x2E208400:
+        size = (word >> 22) & 3
+        q = (word >> 30) & 1
+        if size == 3:
+            if not q:
+                return done("unsupported", ".inst", False)
+            elem = 64
+        else:
+            elem = 8 << size
+        i.size = elem
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        is_sub = bool(word & 0x20000000)
+        return done("vec_bin", "sub" if is_sub else "add")
+
+    # ---- NEON: DUP (general) ---------------------------------------------
+    if (word & 0xAEE0FC00) == 0x0E000C00:
+        imm5 = (word >> 16) & 31
+        bits = {1: 8, 2: 16, 4: 32, 8: 64}.get(imm5)
+        if bits is None:
+            return done("unsupported", ".inst", False)
+        i.size = bits
+        i.option = (word >> 30) & 1
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_dup", "dup")
 
     # ---- Floating point: fused multiply-add (3 source) --------------------
     if (word & 0xFF000000) == 0x1F000000:

@@ -103,6 +103,24 @@ def disasm(ins: Insn) -> str:
     if k in ("fpld", "fpst"):
         return f"{ins.name} {_fpr(ins.rd, ins.ftype)}, {_addr(ins)}"
 
+    if k == "vec_ldst":
+        return f"{ins.name} q{ins.rd}, {_addr(ins)}"
+
+    if k in ("vec_ldp", "vec_stp"):
+        rtxt = f"q{ins.rd}, q{ins.rt2}" if ins.size == 16 else _fpr(ins.rd, 1 if ins.size == 8 else 0) + ", " + _fpr(ins.rt2, 1 if ins.size == 8 else 0)
+        return f"{ins.name} {rtxt}, {_addr(ins)}"
+
+    if k == "vec_dup":
+        lane = {8: "16b" if ins.option else "8b", 16: "8h" if ins.option else "4h",
+                32: "4s" if ins.option else "2s", 64: "2d"}[ins.size]
+        src = gpr(ins.rn, 1 if ins.size == 64 else 0)
+        return f"dup v{ins.rd}.{lane}, {src}"
+
+    if k == "vec_bin":
+        pre = {8: "16b" if ins.option else "8b", 16: "8h" if ins.option else "4h",
+               32: "4s" if ins.option else "2s", 64: "2d"}[ins.size]
+        return f"{ins.name} v{ins.rd}.{pre}, v{ins.rn}.{pre}, v{ins.rm}.{pre}"
+
     if k == "mrs_tpidr":
         return f"mrs {gpr(ins.rd, 1)}, tpidr_el0"
     if k == "msr_tpidr":
@@ -191,9 +209,9 @@ def _addr(ins: Insn) -> str:
         if ins.shift_amt:
             s += f" #{ins.shift_amt}"
         return s + "]"
-    if ins.kind in ("ldst_post", "ldp", "stp", "fpld", "fpst") and ins.wback == 2:
+    if ins.kind in ("ldst_post", "ldp", "stp", "fpld", "fpst", "vec_ldp", "vec_stp") and ins.wback == 2:
         return f"[{base}], {_imm(ins.imm)}"
-    if ins.kind in ("ldst_pre", "ldp", "stp", "fpld", "fpst") and ins.wback == 1:
+    if ins.kind in ("ldst_pre", "ldp", "stp", "fpld", "fpst", "vec_ldp", "vec_stp") and ins.wback == 1:
         return f"[{base}, {_imm(ins.imm)}]!"
     if ins.imm == 0:
         return f"[{base}]"
