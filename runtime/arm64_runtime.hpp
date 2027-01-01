@@ -73,10 +73,8 @@ struct Context {
         std::memset(x, 0, sizeof(x));
         std::memset(v, 0, sizeof(v));
         std::memset(vhi, 0, sizeof(vhi));
-        for (unsigned i = 0; i < PAGE_CACHE_SLOTS; ++i) {
-            page_cache_base[i] = ~0ULL;
-            page_cache_ptr[i] = nullptr;
-        }
+        std::memset(page_cache_base, 0xFF, sizeof(page_cache_base));
+        std::memset(page_cache_ptr, 0, sizeof(page_cache_ptr));
         pages.reserve(PAGE_CACHE_SLOTS);
         pages.max_load_factor(0.7f);
     }
