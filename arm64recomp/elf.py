@@ -490,11 +490,15 @@ class Elf64:
         return cached
 
     def imports(self) -> list[str]:
-        names = []
-        for sym in self.dynsyms:
-            if sym.shndx == 0 and sym.name and sym.stype == STT_FUNC:
-                names.append(sym.name)
-        return sorted(set(names))
+        cached = getattr(self, "_imports", None)
+        if cached is None:
+            names = []
+            for sym in self.dynsyms:
+                if sym.shndx == 0 and sym.name and sym.stype == STT_FUNC:
+                    names.append(sym.name)
+            cached = sorted(set(names))
+            self._imports = cached
+        return cached
 
     def executable_size(self) -> int:
         return sum(s.filesz for s in self.segments if s.executable)
