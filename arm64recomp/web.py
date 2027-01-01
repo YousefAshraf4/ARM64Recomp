@@ -384,7 +384,10 @@ PAGE = r'''<!DOCTYPE html>
     <h2>2. Output</h2>
     <div id="status" class="status">Upload a file to start.</div>
     <pre id="out">No output yet.</pre>
-    <div style="margin-top:8px"><button class="sec" onclick="copyOutput()">Copy output</button></div>
+    <div style="margin-top:8px">
+      <button class="sec" onclick="copyOutput()">Copy output</button>
+      <button class="sec" onclick="clearOutput()">Clear output</button>
+    </div>
   </section>
 </main>
 <script>
@@ -450,6 +453,12 @@ async function runQuick() {
 function copyOutput() {
   navigator.clipboard.writeText(document.getElementById('out').textContent);
   setStatus('Copied output.', 'ok');
+}
+
+function clearOutput() {
+  showOutput('No output yet.');
+  clearDownloads();
+  setStatus('Output cleared.', 'ok');
 }
 
 function runDex() {
