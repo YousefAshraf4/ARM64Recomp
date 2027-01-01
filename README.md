@@ -154,6 +154,7 @@ ARM64Recomp also has a local web UI. It uses only the Python standard library.
 
 ```bash
 python -m arm64recomp web
+python -m arm64recomp doctor
 ```
 
 Open `http://127.0.0.1:8080` in your browser (the command opens it for you).
