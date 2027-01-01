@@ -516,4 +516,8 @@ class Elf64:
         return cached
 
     def executable_size(self) -> int:
-        return sum(s.filesz for s in self.segments if s.executable)
+        cached = getattr(self, "_executable_size", None)
+        if cached is None:
+            cached = sum(s.filesz for s in self.segments if s.executable)
+            self._executable_size = cached
+        return cached
