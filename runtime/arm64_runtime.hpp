@@ -707,13 +707,23 @@ inline bool default_import(Context& c, const char* name) {
     }
     if (eq("strchr") || eq("strrchr")) {
         uint64_t a = c.x[0];
-        int target = (int)(uint8_t)c.x[1];
+        uint8_t target = (uint8_t)c.x[1];
         uint64_t res = 0;
-        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
-            uint8_t ch = c.read8(a + i);
-            if (eq("strchr") && ch == (uint8_t)target) { res = a + i; break; }
-            if (eq("strrchr") && ch == (uint8_t)target) res = a + i;
-            if (!ch) break;
+        uint64_t i = 0;
+        bool is_strr = eq("strrchr");
+        while (i < (1ULL << 24)) {
+            uint64_t w = c.read(a + i, 8);
+            bool stop = false;
+            for (unsigned k = 0; k < 8; ++k) {
+                uint8_t ch = (uint8_t)(w >> (8 * k));
+                if (ch == target) {
+                    if (!is_strr) { res = a + i + k; stop = true; break; }
+                    res = a + i + k;
+                }
+                if (!ch) { stop = true; break; }
+            }
+            if (stop) break;
+            i += 8;
         }
         c.x[0] = res;
         return true;
@@ -777,10 +787,18 @@ inline bool default_import(Context& c, const char* name) {
     }
     if (eq("memchr")) {
         uint64_t a = c.x[0], n = c.x[2];
-        int target = (int)(uint8_t)c.x[1];
+        uint8_t target = (uint8_t)c.x[1];
         uint64_t res = 0;
-        for (uint64_t i = 0; i < n; ++i) {
-            if (c.read8(a + i) == (uint8_t)target) { res = a + i; break; }
+        uint64_t i = 0;
+        while (i + 8 <= n) {
+            uint64_t w = c.read(a + i, 8);
+            for (unsigned k = 0; k < 8; ++k) {
+                if ((uint8_t)(w >> (8 * k)) == target) { res = a + i + k; i = n; break; }
+            }
+            i += 8;
+        }
+        for (; i < n && !res; ++i) {
+            if (c.read8(a + i) == target) { res = a + i; break; }
         }
         c.x[0] = res;
         return true;
