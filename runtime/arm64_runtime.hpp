@@ -43,7 +43,7 @@ struct Context {
     uint64_t virtual_count = 0; // virtual counter for CNTVCT/CNTPCT
 
     // Small direct-mapped page cache for fast memory access.
-    static constexpr unsigned PAGE_CACHE_SLOTS = 256;
+    static constexpr unsigned PAGE_CACHE_SLOTS = 512;
     uint64_t page_cache_base[PAGE_CACHE_SLOTS];
     uint8_t* page_cache_ptr[PAGE_CACHE_SLOTS];
 
