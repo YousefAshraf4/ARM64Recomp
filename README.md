@@ -245,8 +245,8 @@ branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
 Not supported yet: several NEON/SIMD instructions (half-precision 16-bit
-floating point, cryptography), pointer authentication, and some system
-instructions.
+floating point, cryptography), and some system instructions. Pointer
+authentication instructions are accepted as no-ops/pass-through branches.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap
