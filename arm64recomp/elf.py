@@ -458,10 +458,18 @@ class Elf64:
 
     def is_code_address(self, vaddr: int) -> bool:
         """Mapped address in an executable segment with real file bytes."""
+        cache = getattr(self, "_code_address_cache", None)
+        if cache is None:
+            cache = {}
+            self._code_address_cache = cache
+        cached = cache.get(vaddr)
+        if cached is not None:
+            return cached
         seg = self.segment_for(vaddr)
-        if seg is None or not seg.executable:
-            return False
-        return (vaddr - seg.vaddr) + 4 <= seg.filesz and (vaddr & 3) == 0
+        result = (seg is not None and seg.executable and
+                  (vaddr - seg.vaddr) + 4 <= seg.filesz and (vaddr & 3) == 0)
+        cache[vaddr] = result
+        return result
 
     def has_bytes(self, vaddr: int, n: int = 4) -> bool:
         seg = self.segment_for(vaddr)
