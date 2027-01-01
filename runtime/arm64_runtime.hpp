@@ -994,6 +994,136 @@ inline uint64_t fp_int_op(int opcode, int rmode, uint64_t a, int sf, int ftype) 
     return (uint64_t)(uint32_t)r;
 }
 
+// ---- SIMD vector floating-point and multiple-structure helpers -----------
+inline void vec_fp_op(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                      unsigned bits, bool q, int op) {
+    auto one = [&](uint64_t a, uint64_t b, uint64_t d) -> uint64_t {
+        uint64_t out = 0;
+        uint64_t mask = vec_elem_mask(bits);
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t e1 = (a >> sh) & mask, e2 = (b >> sh) & mask, e3 = (d >> sh) & mask;
+            uint64_t r;
+            if (bits == 32) {
+                float x = fp_f32(e1), y = fp_f32(e2), acc = fp_f32(e3), v = 0.0f;
+                switch (op) {
+                    case 0: v = x + y; break;
+                    case 1: v = x - y; break;
+                    case 2: v = x * y; break;
+                    case 3: v = x / y; break;
+                    case 4: v = acc + x * y; break;
+                    default: v = acc - x * y; break;
+                }
+                r = fp_f32b(v);
+            } else {
+                double x = fp_f64(e1), y = fp_f64(e2), acc = fp_f64(e3), v = 0.0;
+                switch (op) {
+                    case 0: v = x + y; break;
+                    case 1: v = x - y; break;
+                    case 2: v = x * y; break;
+                    case 3: v = x / y; break;
+                    case 4: v = acc + x * y; break;
+                    default: v = acc - x * y; break;
+                }
+                r = fp_f64b(v);
+            }
+            out |= (r & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t dlo = c->v[rd], dhi = c->vhi[rd];
+    uint64_t lo = one(c->v[rn], c->v[rm], dlo);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm], dhi) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_fp_cmp(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                       unsigned bits, bool q, int op) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t a, uint64_t b) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t e1 = (a >> sh) & mask, e2 = (b >> sh) & mask;
+            bool res;
+            if (bits == 32) {
+                float x = fp_f32(e1), y = fp_f32(e2);
+                res = (op == 0) ? (x == y) : ((op == 1) ? (x >= y) : (x > y));
+            } else {
+                double x = fp_f64(e1), y = fp_f64(e2);
+                res = (op == 0) ? (x == y) : ((op == 1) ? (x >= y) : (x > y));
+            }
+            if (res) out |= mask << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn], c->v[rm]);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_fp_misc(Context* c, unsigned rd, unsigned rn, unsigned bits,
+                        bool q, int op) {
+    uint64_t mask = vec_elem_mask(bits);
+    uint64_t sign = 1ULL << (bits - 1);
+    auto one = [&](uint64_t a) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t e = (a >> sh) & mask;
+            uint64_t r;
+            switch (op) {
+                case 0: r = e & ~sign; break;                       // fabs
+                case 1: r = e ^ sign; break;                        // fneg
+                case 2: {                                           // fsqrt
+                    if (bits == 32) r = fp_f32b(std::sqrt(fp_f32(e)));
+                    else r = fp_f64b(std::sqrt(fp_f64(e)));
+                    break;
+                }
+                case 3:                                             // fcvtzs
+                    r = fp_int_op(0, 3, e, bits == 64 ? 1 : 0, bits == 64 ? 1 : 0);
+                    break;
+                default:                                            // fcvtzu
+                    r = fp_int_op(1, 3, e, bits == 64 ? 1 : 0, bits == 64 ? 1 : 0);
+                    break;
+            }
+            out |= (r & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn]);
+    uint64_t hi = q ? one(c->vhi[rn]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_ldst_multi(Context* c, unsigned rt, uint64_t addr, unsigned bits,
+                           bool q, unsigned nregs, bool is_load) {
+    unsigned esize = bits / 8;
+    unsigned per = (8u << (q ? 1 : 0)) / esize;
+    uint64_t emask = vec_elem_mask(bits);
+    uint64_t offs = 0;
+    for (unsigned r = 0; r < nregs; ++r) {
+        unsigned reg = (rt + r) & 31;
+        if (is_load) {
+            uint64_t lo = 0, hi = 0;
+            for (unsigned e = 0; e < per; ++e) {
+                uint64_t val = c->read(addr + offs, esize);
+                unsigned bitpos = e * bits;
+                if (bitpos < 64) lo |= (val & emask) << bitpos;
+                else hi |= (val & emask) << (bitpos - 64);
+                offs += esize;
+            }
+            c->v[reg] = lo;
+            c->vhi[reg] = q ? hi : 0;
+        } else {
+            for (unsigned e = 0; e < per; ++e) {
+                unsigned bitpos = e * bits;
+                uint64_t val = (bitpos < 64) ? ((c->v[reg] >> bitpos) & emask)
+                                             : ((c->vhi[reg] >> (bitpos - 64)) & emask);
+                c->write(addr + offs, val, esize);
+                offs += esize;
+            }
+        }
+    }
+}
+
 inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }
 inline uint64_t trunc_sf(uint64_t v, int sf) { return sf ? v : (v & 0xFFFFFFFFULL); }
 inline int64_t sext_sf(uint64_t v, int sf) {

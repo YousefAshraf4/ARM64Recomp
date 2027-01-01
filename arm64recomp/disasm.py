@@ -155,6 +155,24 @@ def disasm(ins: Insn) -> str:
     if k == "vec_shift_imm":
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, #{ins.imm}"
+    if k == "vec_fp_bin":
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k == "vec_fp_cmp":
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k == "vec_fp_misc":
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}"
+    if k == "vec_ldst_multi":
+        t = _vec_type(ins.size, ins.option)
+        regs = ", ".join(f"v{(ins.rd + i) % 32}.{t}" for i in range(ins.nregs))
+        base = _mem_base(ins.rn)
+        if ins.wback == 2:
+            return f"{ins.name.split('_')[0]} {{{regs}}}, [{base}], {_imm(ins.imm)}"
+        if ins.wback == 3:
+            return f"{ins.name.split('_')[0]} {{{regs}}}, [{base}], {gpr(ins.rm, 1)}"
+        return f"{ins.name.split('_')[0]} {{{regs}}}, [{base}]"
     if k == "cas":
         return f"{ins.name} {gpr(ins.rm, ins.sf)}, {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
     if k == "atomic_rmw":

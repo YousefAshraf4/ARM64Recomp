@@ -48,6 +48,7 @@ class Insn:
     wback: int = 0         # 0 none, 1 pre-index, 2 post-index
     target: int = -1       # absolute branch target
     ram: int = 0           # bits [4:0] for W register result (32-bit)
+    nregs: int = 1         # register count for LD1/ST1 multiple structures
     ftype: int = 0         # 0 = single (S), 1 = double (D)
     supported: bool = True
     text: str = ""
@@ -389,6 +390,32 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.sp_rn = True
         return done("vec_ldst", "ldr" if (word & 0x00400000) else "str")
 
+    # ---- NEON: LD1/ST1 multiple structures (no offset / post-index) ------
+    if (word & 0xBF200000) == 0x0C000000 and ((word >> 13) & 1):
+        opc4 = (word >> 12) & 0xF
+        rpt = {0x2: 4, 0x6: 3, 0xA: 2, 0x7: 1}.get(opc4)
+        if rpt is not None:
+            L = (word >> 22) & 1
+            q = (word >> 30) & 1
+            size = (word >> 10) & 3
+            post = (word >> 23) & 1
+            m = (word >> 16) & 31
+            if not post and m != 0:
+                return done("unsupported", ".inst", False)
+            if post:
+                if m == 31:
+                    i.imm = rpt * (8 << q)
+                    i.wback = 2
+                else:
+                    i.rm = m
+                    i.wback = 3
+            i.size = 8 << size
+            i.option = q
+            i.nregs = rpt
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            return done("vec_ldst_multi", ("ld1" if L else "st1") + f"_{rpt}")
+
     # ---- NEON: vector add/sub (64-bit and 128-bit) -----------------------
     if (word & 0x3F20FC00) == 0x0E208400 or (word & 0x3F20FC00) == 0x2E208400:
         size = (word >> 22) & 3
@@ -459,6 +486,42 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rn = (word >> 5) & 31
         i.rm = (word >> 16) & 31
         return done("vec_minmax", names)
+
+    # ---- FP: vector three-same (FADD/FSUB/FMUL/FDIV/FMLA/FMLS/FCM*) ------
+    fp3_names = {
+        0x0E20D400: "fadd", 0x0EA0D400: "fsub", 0x2E20DC00: "fmul",
+        0x2E20FC00: "fdiv", 0x0E20CC00: "fmla", 0x0EA0CC00: "fmls",
+        0x0E20E400: "fcmeq", 0x2E20E400: "fcmge", 0x2EA0E400: "fcmgt",
+    }.get(word & 0xBFA0FC00)
+    if fp3_names:
+        sz = (word >> 22) & 1
+        q = (word >> 30) & 1
+        if sz == 1 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 32 << sz
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_fp_cmp" if fp3_names.startswith("fc") else "vec_fp_bin", fp3_names)
+
+    # ---- FP: vector two-register miscellaneous (FABS/FNEG/FSQRT/FCVTZ) ---
+    if (word & 0x9FBE0C00) == 0x0EA00800:
+        u = (word >> 29) & 1
+        sz2 = (word >> 22) & 1
+        if True:
+            opcode = (word >> 12) & 0x1F
+            fp_names = {(0, 15): "fabs", (1, 15): "fneg", (1, 31): "fsqrt",
+                        (0, 27): "fcvtzs", (1, 27): "fcvtzu"}.get((u, opcode))
+            if fp_names:
+                q = (word >> 30) & 1
+                if sz2 == 1 and not q:
+                    return done("unsupported", ".inst", False)
+                i.size = 32 << sz2
+                i.option = q
+                i.rd = word & 31
+                i.rn = (word >> 5) & 31
+                return done("vec_fp_misc", fp_names)
 
     # ---- NEON: two-register miscellaneous --------------------------------
     if (word & 0x9F3E0C00) == 0x0E200800:
