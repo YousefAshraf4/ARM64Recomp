@@ -19,14 +19,30 @@ class Function:
 
     @property
     def lo(self) -> int:
-        return min(self.insns) if self.insns else self.start
+        if not self.insns:
+            return self.start
+        cached = getattr(self, "_lo_cache", None)
+        if cached is None:
+            cached = min(self.insns)
+            self._lo_cache = cached
+        return cached
 
     @property
     def hi(self) -> int:
-        return (max(self.insns) + 4) if self.insns else self.start
+        if not self.insns:
+            return self.start
+        cached = getattr(self, "_hi_cache", None)
+        if cached is None:
+            cached = max(self.insns) + 4
+            self._hi_cache = cached
+        return cached
 
     def unsupported(self) -> list[Insn]:
-        return [i for i in self.insns.values() if not i.supported]
+        cached = getattr(self, "_unsupported_cache", None)
+        if cached is None:
+            cached = [i for i in self.insns.values() if not i.supported]
+            self._unsupported_cache = cached
+        return cached
 
 
 @dataclass
