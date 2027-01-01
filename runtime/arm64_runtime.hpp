@@ -814,7 +814,15 @@ inline bool default_import(Context& c, const char* name) {
     }
     if (eq("bzero")) {
         uint64_t dst = c.x[0], n = c.x[1];
-        for (uint64_t i = 0; i < n; ++i) c.write8(dst + i, 0);
+        uint64_t i = 0;
+        while (i < n) {
+            uint64_t cur = dst + i;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            uint64_t chunk = n - i;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            std::memset(c.page(dst + i) + off, 0, (size_t)chunk);
+            i += chunk;
+        }
         c.x[0] = 0;
         return true;
     }
