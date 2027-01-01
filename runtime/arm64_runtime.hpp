@@ -524,17 +524,38 @@ inline bool default_import(Context& c, const char* name) {
     };
     if (eq("strlen")) {
         uint64_t a = c.x[0], n = 0;
-        while (n < (1ULL << 24) && c.read8(a + n)) ++n;
+        while (n < (1ULL << 24)) {
+            uint64_t w = c.read(a + n, 8);
+            for (unsigned k = 0; k < 8; ++k) {
+                if (((w >> (8 * k)) & 0xFF) == 0) {
+                    c.x[0] = n + k;
+                    return true;
+                }
+            }
+            n += 8;
+        }
         c.x[0] = n;
         return true;
     }
     if (eq("strcmp")) {
         uint64_t a = c.x[0], b = c.x[1];
         int res = 0;
-        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
-            uint8_t x = c.read8(a + i), y = c.read8(b + i);
-            if (x != y) { res = (int)x - (int)y; break; }
-            if (!x) break;
+        uint64_t i = 0;
+        while (i < (1ULL << 24)) {
+            uint64_t x = c.read(a + i, 8), y = c.read(b + i, 8);
+            if (x != y) {
+                for (unsigned k = 0; k < 8; ++k) {
+                    uint8_t xb = (uint8_t)(x >> (8 * k));
+                    uint8_t yb = (uint8_t)(y >> (8 * k));
+                    if (xb != yb) { res = (int)xb - (int)yb; break; }
+                }
+                break;
+            }
+            uint64_t zero = x - 0x0101010101010101ULL;
+            zero &= ~x;
+            zero &= 0x8080808080808080ULL;
+            if (zero) break;
+            i += 8;
         }
         c.x[0] = (uint64_t)(int64_t)res;
         return true;
