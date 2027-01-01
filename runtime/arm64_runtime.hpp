@@ -553,10 +553,19 @@ inline bool default_import(Context& c, const char* name) {
     }
     if (eq("memcpy") || eq("memmove")) {
         uint64_t dst = c.x[0], src = c.x[1], n = c.x[2];
-        if (dst < src) {
-            for (uint64_t i = 0; i < n; ++i) c.write8(dst + i, c.read8(src + i));
-        } else {
+        bool overlap = dst > src && dst < src + n;
+        if (overlap) {
             for (uint64_t i = n; i > 0; --i) c.write8(dst + i - 1, c.read8(src + i - 1));
+        } else {
+            uint64_t i = 0;
+            while (i < n) {
+                uint64_t cur = src + i;
+                unsigned off = (unsigned)(cur & 0xFFF);
+                uint64_t chunk = n - i;
+                if (chunk > 4096u - off) chunk = 4096u - off;
+                std::memcpy(c.page(dst + i) + off, c.page(src + i) + off, (size_t)chunk);
+                i += chunk;
+            }
         }
         c.x[0] = dst;
         return true;
@@ -565,14 +574,35 @@ inline bool default_import(Context& c, const char* name) {
         uint64_t dst = c.x[0];
         int v = (int)c.x[1];
         uint64_t n = c.x[2];
-        for (uint64_t i = 0; i < n; ++i) c.write8(dst + i, (uint8_t)v);
+        uint64_t i = 0;
+        while (i < n) {
+            uint64_t cur = dst + i;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            uint64_t chunk = n - i;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            std::memset(c.page(dst + i) + off, v, (size_t)chunk);
+            i += chunk;
+        }
         c.x[0] = dst;
         return true;
     }
     if (eq("memcmp")) {
         uint64_t a = c.x[0], b = c.x[1], n = c.x[2];
         int res = 0;
-        for (uint64_t i = 0; i < n; ++i) {
+        uint64_t i = 0;
+        while (i + 8 <= n) {
+            uint64_t x = c.read(a + i, 8), y = c.read(b + i, 8);
+            if (x != y) {
+                for (unsigned k = 0; k < 8; ++k) {
+                    uint8_t xb = (uint8_t)(x >> (8 * k)), yb = (uint8_t)(y >> (8 * k));
+                    if (xb != yb) { res = (int)xb - (int)yb; break; }
+                }
+                c.x[0] = (uint64_t)(int64_t)res;
+                return true;
+            }
+            i += 8;
+        }
+        for (; i < n; ++i) {
             uint8_t x = c.read8(a + i), y = c.read8(b + i);
             if (x != y) { res = (int)x - (int)y; break; }
         }
