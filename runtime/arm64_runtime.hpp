@@ -979,6 +979,7 @@ inline uint64_t fp1_op(int op, uint64_t a, int ftype) {
             case 10: bits = (uint32_t)fp_f32b(std::floor(x)); break;    // frintm
             case 11: bits = (uint32_t)fp_f32b(std::trunc(x)); break;    // frintz
             case 12: bits = (uint32_t)fp_f32b(std::round(x)); break;    // frinta
+            case 13: case 14: bits = (uint32_t)fp_f32b(std::nearbyint(x)); break; // frintx/frinti
             default: break;
         }
         return (uint64_t)bits;
@@ -995,6 +996,7 @@ inline uint64_t fp1_op(int op, uint64_t a, int ftype) {
         case 10: bits = fp_f64b(std::floor(x)); break;
         case 11: bits = fp_f64b(std::trunc(x)); break;
         case 12: bits = fp_f64b(std::round(x)); break;
+        case 13: case 14: bits = fp_f64b(std::nearbyint(x)); break;
         default: break;
     }
     return bits;
@@ -1756,6 +1758,111 @@ inline void vec_fcvtl(Context* c, unsigned rd, unsigned rn, bool q) {
         uint64_t bits = fp_f64b((double)fp_f32(raw));
         if (e == 0) lo = bits; else hi = bits;
     }
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+
+inline void vec_halve(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                      unsigned bits, bool q, int op) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    bool is_unsigned = (op & 1) != 0;
+    bool is_sub = (op == 4 || op == 5);
+    bool rounding = (op == 2 || op == 3);
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t a = vec_pair_lane(c->v[rn], c->vhi[rn], bits, e) & mask;
+        uint64_t b = vec_pair_lane(c->v[rm], c->vhi[rm], bits, e) & mask;
+        uint64_t r;
+        if (bits < 64) {
+            int64_t x = is_unsigned ? (int64_t)a : vec_sext(a, bits);
+            int64_t y = is_unsigned ? (int64_t)b : vec_sext(b, bits);
+            int64_t s;
+            if (is_sub) s = (x - y) >> 1;
+            else s = (rounding ? (x + y + 1) : (x + y)) >> 1;
+            r = (uint64_t)s & mask;
+        } else {
+            uint64_t aq = a >> 1, bq = b >> 1;
+            uint64_t al = a & 1, bl = b & 1;
+            if (is_sub) {
+                uint64_t v;
+                if (is_unsigned) {
+                    v = aq - bq - ((al == 0 && bl == 1) ? 1ULL : 0ULL);
+                } else {
+                    int64_t x = (int64_t)a, y = (int64_t)b;
+                    v = (uint64_t)((x >> 1) - (y >> 1) - (((x & 1) == 0 && (y & 1) != 0) ? 1 : 0));
+                }
+                r = v & mask;
+            } else {
+                uint64_t carry = rounding ? (al | bl) : (al & bl);
+                if (is_unsigned) {
+                    r = (aq + bq + carry) & mask;
+                } else {
+                    int64_t x = (int64_t)a, y = (int64_t)b;
+                    r = (uint64_t)((x >> 1) + (y >> 1) + (int64_t)carry) & mask;
+                }
+            }
+        }
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= r << shift; else hi |= r << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_pair_long(Context* c, unsigned rd, unsigned rn, unsigned narrow_bits,
+                          bool q, int op) {
+    unsigned wide_bits = narrow_bits * 2;
+    unsigned narrow_count = (64u << (q ? 1 : 0)) / narrow_bits;
+    unsigned pairs = narrow_count / 2;
+    uint64_t nmask = vec_elem_mask(narrow_bits);
+    uint64_t wmask = vec_elem_mask(wide_bits);
+    bool is_unsigned = (op & 1) != 0;
+    bool accumulate = (op & 2) != 0;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < pairs; ++e) {
+        uint64_t a = vec_pair_lane(c->v[rn], c->vhi[rn], narrow_bits, 2 * e) & nmask;
+        uint64_t b = vec_pair_lane(c->v[rn], c->vhi[rn], narrow_bits, 2 * e + 1) & nmask;
+        uint64_t sum = is_unsigned ? (a + b)
+                                   : (uint64_t)(vec_sext(a, narrow_bits) + vec_sext(b, narrow_bits));
+        sum &= wmask;
+        if (accumulate) {
+            uint64_t old = vec_pair_lane(c->v[rd], c->vhi[rd], wide_bits, e);
+            sum = (old + sum) & wmask;
+        }
+        unsigned shift = e * wide_bits;
+        if (shift < 64) lo |= sum << shift; else hi |= sum << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_shift_round(Context* c, unsigned rd, unsigned rn, unsigned bits,
+                            bool q, unsigned shift, bool is_unsigned) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t x) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t e = (x >> sh) & mask;
+            uint64_t r;
+            if (shift >= bits) {
+                if (is_unsigned) {
+                    uint64_t half = 1ULL << (bits - 1);
+                    r = (e >= half) ? 1ULL : 0ULL;
+                } else {
+                    r = 0ULL;
+                }
+            } else {
+                int64_t se = vec_sext(e, bits);
+                uint64_t qe = is_unsigned ? (e >> shift) : (uint64_t)(se >> shift);
+                uint64_t half = 1ULL << (shift - 1);
+                uint64_t rem = e & ((1ULL << shift) - 1);
+                r = qe + (rem >= half ? 1ULL : 0ULL);
+            }
+            out |= (r & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn]);
+    uint64_t hi = q ? one(c->vhi[rn]) : 0;
     c->v[rd] = lo;
     c->vhi[rd] = hi;
 }

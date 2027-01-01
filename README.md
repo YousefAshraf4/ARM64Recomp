@@ -173,7 +173,8 @@ offset, unscaled, pre/post-indexed, register offset), `LDR` literal, `LDP`/`STP`
 Floating point (single `S` and double `D`): `FMOV` (register, GPR and FP),
 `FADD`, `FSUB`, `FMUL`, `FDIV`, `FMAX`, `FMIN`, `FMAXNM`, `FMINNM`, `FNMUL`,
 `FMADD`, `FMSUB`, `FNMADD`, `FNMSUB`, `FABS`, `FNEG`, `FSQRT`, `FRINTN`,
-`FRINTP`, `FRINTM`, `FRINTZ`, `FRINTA`, `FCMP`, `FCMPE`, `FCVT` (S<->D),
+`FRINTP`, `FRINTM`, `FRINTZ`, `FRINTA`, `FRINTX`, `FRINTI`, `FMOV` immediate,
+`FCMP`, `FCMPE`, `FCVT` (S<->D),
 `SCVTF`, `UCVTF`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`,
 `FCVTZS`/`ZU`, `FCVTAS`/`AU`, `FCSEL`, `FCCMP`, and scalar `LDR`/`STR` of
 `S`/`D` registers (unsigned offset, unscaled, pre-index, post-index and
@@ -189,8 +190,10 @@ element), `INS` (general), `UMOV`;
 `MLS`, `SMAX`/`SMIN`/`UMAX`/`UMIN`, compares (`CMEQ`/`CMGT`/`CMGE`/`CMHI`/
 `CMHS`/`CMTST`), logical (`AND`/`BIC`/`ORR`/`ORN`/`EOR`/`BSL`/`BIT`/`BIF`),
 two-register misc (`NOT`/`CNT`/`REV64`/`REV32`/`REV16`/`CLS`/`CLZ`/`ABS`/
-`NEG`/`SQABS`/`SQNEG`/`SUQADD`/`USQADD` and compares with zero), shifts by
-immediate (`SHL`/`SSHR`/`USHR`),
+`NEG`/`SQABS`/`SQNEG`/`SUQADD`/`USQADD`, pairwise long `SADDLP`/`UADDLP`/
+`SADALP`/`UADALP`, and compares with zero), halving add/subtract (`SHADD`/
+`UHADD`/`SRHADD`/`URHADD`/`SHSUB`/`UHSUB`), shifts by
+immediate (`SHL`/`SSHR`/`USHR`/`SRSHR`/`URSHR`),
 variable shifts (`SSHL`/`USHL`), long shifts (`SSHLL`/`USHLL`/`SSHLL2`/
 `USHLL2`, covers `SXTL`/`UXTL`), narrowing (`XTN`/`XTN2`, `SHRN`/`SHRN2`/
 `RSHRN`/`RSHRN2`, saturating `SQXTN`/`UQXTN`/`SQXTUN` with `2` variants),

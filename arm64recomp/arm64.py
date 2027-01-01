@@ -68,6 +68,29 @@ def sext(v: int, bits: int) -> int:
     return (v ^ m) - m
 
 
+def expand_fp_imm(imm8: int, bits: int) -> int:
+    """Expand an 8-bit AArch64 floating-point immediate to 32 or 64 bits."""
+    a = (imm8 >> 7) & 1
+    b = (imm8 >> 6) & 1
+    c = (imm8 >> 5) & 1
+    d = (imm8 >> 4) & 1
+    e = (imm8 >> 3) & 1
+    f = (imm8 >> 2) & 1
+    g = (imm8 >> 1) & 1
+    h = imm8 & 1
+    nb = 1 - b
+    if bits == 32:
+        exp = (nb << 7) | (b << 6) | (b << 5) | (b << 4) | (b << 3) | (b << 2) | (c << 1) | d
+        frac = (e << 22) | (f << 21) | (g << 20) | (h << 19)
+        return (a << 31) | (exp << 23) | frac
+    exp = nb << 10
+    for k in range(2, 10):
+        exp |= b << k
+    exp |= (c << 1) | d
+    frac = (e << 51) | (f << 50) | (g << 49) | (h << 48)
+    return (a << 63) | (exp << 52) | frac
+
+
 def _ror(v: int, r: int, width: int) -> int:
     r %= width
     m = (1 << width) - 1
@@ -653,6 +676,22 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rm = (word >> 16) & 31
         return done("vec_abd", abd)
 
+    # ---- NEON: halving add/subtract (three-same) --------------------------
+    halve = {0x0E200400: "shadd", 0x2E200400: "uhadd",
+             0x0E201400: "srhadd", 0x2E201400: "urhadd",
+             0x0E202400: "shsub", 0x2E202400: "uhsub"}.get(word & 0xBF20FC00)
+    if halve:
+        size = (word >> 22) & 3
+        q = (word >> 30) & 1
+        if size == 3 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_halve", halve)
+
     # ---- NEON: widening three-different arithmetic -------------------------
     widen = {
         0x0E200000: "saddl", 0x2E200000: "uaddl",
@@ -740,9 +779,19 @@ def parse_insn(word: int, addr: int) -> Insn:
             (0, 7): "sqabs", (1, 7): "sqneg",
             (0, 3): "suqadd", (1, 3): "usqadd",
             (0, 20): "sqxtn", (1, 20): "uqxtn", (1, 18): "sqxtun",
+            (0, 2): "saddlp", (1, 2): "uaddlp",
+            (0, 6): "sadalp", (1, 6): "uadalp",
         }.get((u, op))
         if names is None:
             return done("unsupported", ".inst", False)
+        if names in ("saddlp", "uaddlp", "sadalp", "uadalp"):
+            if sz == 3:
+                return done("unsupported", ".inst", False)
+            i.size = 8 << sz
+            i.option = q
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            return done("vec_pair_long", names)
         if names == "xtn":
             if sz == 3:
                 return done("unsupported", ".inst", False)
@@ -900,6 +949,26 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rn = (word >> 5) & 31
         return done("vec_shift_imm", kind_name)
 
+    # ---- NEON: rounding shift right by immediate (SRSHR/URSHR) -----------
+    if (word & 0x9F80FC00) == 0x0F002400:
+        immh = (word >> 19) & 0xF
+        immb = (word >> 16) & 7
+        if immh == 0:
+            return done("unsupported", ".inst", False)
+        esize = 8 << (immh.bit_length() - 1)
+        q = (word >> 30) & 1
+        if esize == 64 and not q:
+            return done("unsupported", ".inst", False)
+        shift = 2 * esize - ((immh << 3) | immb)
+        if shift < 1 or shift > esize:
+            return done("unsupported", ".inst", False)
+        i.size = esize
+        i.option = q
+        i.imm = shift
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_shift_round", "urshr" if ((word >> 29) & 1) else "srshr")
+
     # ---- NEON: variable shift (SSHL/USHL, vector) -------------------------
     if (word & 0xBF20FC00) in (0x0E204400, 0x2E204400):
         size = (word >> 22) & 3
@@ -1010,6 +1079,17 @@ def parse_insn(word: int, addr: int) -> Insn:
             return done("unsupported", ".inst", False)
         return done("fcmp", "fcmpe" if (low & 0x10) else "fcmp")
 
+    # ---- Floating point: scalar immediate move (FMOV Sd/Dd, #imm) --------
+    if (word & 0xFF201FE0) == 0x1E201000:
+        ftype = (word >> 22) & 3
+        if ftype not in (0, 1):
+            return done("unsupported", ".inst", False)
+        imm8 = (word >> 13) & 0xFF
+        i.ftype = ftype
+        i.rd = word & 31
+        i.imm = expand_fp_imm(imm8, 32 << ftype)
+        return done("fp_mov_imm", "fmov")
+
     # ---- Floating point: 1 source and precision conversion ----------------
     if (word & 0xFF207C00) == 0x1E204000:
         ftype = (word >> 22) & 3
@@ -1021,7 +1101,8 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rd = word & 31
         if opcode in (0, 1, 2, 3):
             return done("fp1", ["fmov", "fabs", "fneg", "fsqrt"][opcode])
-        frint = {8: "frintn", 9: "frintp", 10: "frintm", 11: "frintz", 12: "frinta"}
+        frint = {8: "frintn", 9: "frintp", 10: "frintm", 11: "frintz", 12: "frinta",
+                 13: "frintx", 14: "frinti"}
         if opcode in frint:
             return done("fp1", frint[opcode])
         if opcode == 4 and ftype == 1:

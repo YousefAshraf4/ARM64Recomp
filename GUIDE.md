@@ -339,7 +339,9 @@ Useful things to remember:
   `EXT`), pairwise `ADDP`, narrowing and widening (`XTN`, `SHRN`, `SADDL`,
   `SMULL`, ...), saturating arithmetic (`SQADD`/`UQADD`/`SQSUB`/`UQSUB`,
   `SQABS`/`SQNEG`/`SUQADD`/`USQADD`, `SQXTN`/`UQXTN`/`SQXTUN`, `SABD`/`UABD`/
-  `SABA`/`UABA`), and `FADD`/`FMUL`/`FMLA`/`FMAX`/`FMIN`/`SCVTF`/`FRINT*`,
+  `SABA`/`UABA`), halving and rounding halving arithmetic (`SHADD`/`UHADD`/
+  `SRHADD`/`URHADD`/`SHSUB`/`UHSUB`, `SRSHR`/`URSHR`), pairwise long sums
+  (`SADDLP`/`UADDLP`/`SADALP`/`UADALP`), and `FADD`/`FMUL`/`FMLA`/`FMAX`/`FMIN`/`SCVTF`/`FRINT*`,
   pairwise `FADDP`/`FMAXP`/`FMINP`/`FMAXNMP`/`FMINNMP`, across reductions
   `FMAXV`/`FMINV`/`FMAXNMV`/`FMINNMV`, and `FCVTN`/`FCVTL` for single/double.
   Some vector instructions are still missing (rounding halving, half

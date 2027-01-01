@@ -96,6 +96,10 @@ def disasm(ins: Insn) -> str:
     if k == "fp1":
         return f"{ins.name} {_fpr(ins.rd, ins.ftype)}, {_fpr(ins.rn, ins.ftype)}"
 
+    if k == "fp_mov_imm":
+        w = 16 if ins.ftype == 1 else 8
+        return f"fmov {_fpr(ins.rd, ins.ftype)}, #0x{ins.imm:0{w}x}"
+
     if k == "fcvt":
         if ins.option == 0:
             return f"fcvt {_fpr(ins.rd, 1)}, {_fpr(ins.rn, 0)}"
@@ -156,7 +160,7 @@ def disasm(ins: Insn) -> str:
         if ins.name == "ins":
             return f"ins v{ins.rd}.{lt}[{ins.imm}], {gpr(ins.rn, 1 if ins.size == 64 else 0)}"
         return f"umov {gpr(ins.rd, ins.sf)}, v{ins.rn}.{lt}[{ins.imm}]"
-    if k == "vec_shift_imm":
+    if k in ("vec_shift_imm", "vec_shift_round"):
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, #{ins.imm}"
     if k == "vec_shift_reg":
@@ -218,9 +222,14 @@ def disasm(ins: Insn) -> str:
         if ins.name in ("saddw", "uaddw", "ssubw", "usubw"):
             return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{dc}{wl}, v{ins.rm}.{nc}{nl}"
         return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{nc}{nl}, v{ins.rm}.{nc}{nl}"
-    if k in ("vec_sat_bin", "vec_abd", "vec_fp_pair"):
+    if k in ("vec_sat_bin", "vec_abd", "vec_fp_pair", "vec_halve"):
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k == "vec_pair_long":
+        dl = _lane_type(ins.size * 2)
+        dc = (64 << (1 if ins.option else 0)) // (ins.size * 2)
+        st = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{dc}{dl}, v{ins.rn}.{st}"
     if k == "vec_fp_across":
         return f"{ins.name} s{ins.rd}, v{ins.rn}.4s"
     if k == "vec_fcvtn":

@@ -12,7 +12,7 @@ SHIFT_OP = {"lslv": 0, "lsrv": 1, "asrv": 2, "rorv": 3}
 FP2_OP = {"fmul": 0, "fdiv": 1, "fadd": 2, "fsub": 3, "fmax": 4, "fmin": 5,
          "fmaxnm": 6, "fminnm": 7, "fnmul": 8}
 FP1_OP = {"fmov": 0, "fabs": 1, "fneg": 2, "fsqrt": 3, "frintn": 8, "frintp": 9,
-         "frintm": 10, "frintz": 11, "frinta": 12}
+         "frintm": 10, "frintz": 11, "frinta": 12, "frintx": 13, "frinti": 14}
 FP3_OP = {"fmadd": 0, "fmsub": 1, "fnmadd": 2, "fnmsub": 3}
 VEC_LOGIC_OP = {"and": 0, "bic": 1, "orr": 2, "orn": 3, "eor": 4, "bsl": 5, "bit": 6, "bif": 7}
 VEC_MUL_OP = {"mul": 0, "mla": 1, "mls": 2}
@@ -27,6 +27,8 @@ VEC_ABD_OP = {"sabd": 0, "uabd": 1, "saba": 2, "uaba": 3}
 VEC_SATNARROW_OP = {"sqxtn": 0, "uqxtn": 1, "sqxtun": 2}
 VEC_FP_PAIR_OP = {"faddp": 0, "fmaxp": 1, "fmaxnmp": 2, "fminp": 3, "fminnmp": 4}
 VEC_FP_ACROSS_OP = {"fmaxv": 0, "fmaxnmv": 1, "fminv": 2, "fminnmv": 3}
+VEC_HALVE_OP = {"shadd": 0, "uhadd": 1, "srhadd": 2, "urhadd": 3, "shsub": 4, "uhsub": 5}
+VEC_PAIRLONG_OP = {"saddlp": 0, "uaddlp": 1, "sadalp": 2, "uadalp": 3}
 VEC_IMM_OP = {"movi": 0, "mvni": 1, "orr_imm": 2, "bic_imm": 3}
 VEC_FP_OP = {"fadd": 0, "fsub": 1, "fmul": 2, "fdiv": 3, "fmla": 4, "fmls": 5}
 VEC_FP_CMP_OP = {"fcmeq": 0, "fcmge": 1, "fcmgt": 2}
@@ -349,6 +351,11 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         out.append(f"c->v[{ins.rd}] = a64::fp1_op({FP1_OP[ins.name]}, c->v[{ins.rn}], {ins.ftype});")
         go(next_pc)
         return
+    if k == "fp_mov_imm":
+        out.append(f"c->v[{ins.rd}] = {hx(ins.imm)};")
+        out.append(f"c->vhi[{ins.rd}] = 0ULL;")
+        go(next_pc)
+        return
     if k == "fcvt":
         if ins.option == 0:  # S -> D
             out.append(f"c->v[{ins.rd}] = a64::fp_f64b((double)a64::fp_f32(c->v[{ins.rn}]));")
@@ -530,6 +537,12 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
             out.append(rs(ins.rd, f"a64::trunc_sf(r, {ins.sf})"))
         go(next_pc)
         return
+    if k == "vec_shift_round":
+        q = "true" if ins.option else "false"
+        uns = "true" if ins.name == "urshr" else "false"
+        out.append(f"a64::vec_shift_round(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {ins.imm}, {uns});")
+        go(next_pc)
+        return
     if k == "vec_shift_imm":
         q = "true" if ins.option else "false"
         left = "true" if ins.name == "shl" else "false"
@@ -635,6 +648,16 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
     if k == "vec_fcvtl":
         q = "true" if ins.option else "false"
         out.append(f"a64::vec_fcvtl(c, {ins.rd}, {ins.rn}, {q});")
+        go(next_pc)
+        return
+    if k == "vec_halve":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_halve(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_HALVE_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_pair_long":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_pair_long(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_PAIRLONG_OP[ins.name]});")
         go(next_pc)
         return
     if k == "vec_ldst_multi":

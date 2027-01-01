@@ -617,6 +617,56 @@ def build_libso() -> bytes:
     put(0x1658, 0x3C81052D)              # str q13, [x9], #16
     put(0x165C, 0x3C81052E)              # str q14, [x9], #16
     put(0x1660, RET)
+    # vec_halve at 0x1680: halving add/sub, rounding halving, SRSHR/URSHR
+    put(0x1680, 0x3DC00060)              # ldr q0, [x3]
+    put(0x1684, 0x3DC00081)              # ldr q1, [x4]
+    put(0x1688, 0x4EA10402)              # shadd v2.4s, v0.4s, v1.4s
+    put(0x168C, 0x6EA10403)              # uhadd v3.4s, v0.4s, v1.4s
+    put(0x1690, 0x4EA11404)              # srhadd v4.4s, v0.4s, v1.4s
+    put(0x1694, 0x6EA11405)              # urhadd v5.4s, v0.4s, v1.4s
+    put(0x1698, 0x4EA12406)              # shsub v6.4s, v0.4s, v1.4s
+    put(0x169C, 0x6EA12407)              # uhsub v7.4s, v0.4s, v1.4s
+    put(0x16A0, 0x3DC000AA)              # ldr q10, [x5]
+    put(0x16A4, 0x4F3E254B)              # srshr v11.4s, v10.4s, #2
+    put(0x16A8, 0x6F3E254C)              # urshr v12.4s, v10.4s, #2
+    put(0x16AC, 0x3C810522)              # str q2, [x9], #16
+    put(0x16B0, 0x3C810523)              # str q3, [x9], #16
+    put(0x16B4, 0x3C810524)              # str q4, [x9], #16
+    put(0x16B8, 0x3C810525)              # str q5, [x9], #16
+    put(0x16BC, 0x3C810526)              # str q6, [x9], #16
+    put(0x16C0, 0x3C810527)              # str q7, [x9], #16
+    put(0x16C4, 0x3C81052B)              # str q11, [x9], #16
+    put(0x16C8, 0x3C81052C)              # str q12, [x9], #16
+    put(0x16CC, RET)
+    # vec_pairlong at 0x1700: SADDLP/UADDLP/SADALP/UADALP
+    put(0x1700, 0x3DC00060)              # ldr q0, [x3]
+    put(0x1704, 0x0E602802)              # saddlp v2.2s, v0.4h
+    put(0x1708, 0x2E602803)              # uaddlp v3.2s, v0.4h
+    put(0x170C, 0x4E602804)              # saddlp v4.4s, v0.8h
+    put(0x1710, 0x6E602805)              # uaddlp v5.4s, v0.8h
+    put(0x1714, 0x3DC00089)              # ldr q9, [x4]
+    put(0x1718, 0x3DC000A8)              # ldr q8, [x5]
+    put(0x171C, 0x4EA06928)              # sadalp v8.2d, v9.4s
+    put(0x1720, 0x3DC000CA)              # ldr q10, [x6]
+    put(0x1724, 0x3DC000EB)              # ldr q11, [x7]
+    put(0x1728, 0x2E60694B)              # uadalp v11.2s, v10.4h
+    put(0x172C, 0x3C810522)              # str q2, [x9], #16
+    put(0x1730, 0x3C810523)              # str q3, [x9], #16
+    put(0x1734, 0x3C810524)              # str q4, [x9], #16
+    put(0x1738, 0x3C810525)              # str q5, [x9], #16
+    put(0x173C, 0x3C810528)              # str q8, [x9], #16
+    put(0x1740, 0x3C81052B)              # str q11, [x9], #16
+    put(0x1744, RET)
+    # fp_imm at 0x1780: FMOV immediate and scalar FRINTX/FRINTI
+    put(0x1780, 0x1E2E1014)              # fmov s20, #1.0
+    put(0x1784, 0x1E2C1015)              # fmov s21, #0.5
+    put(0x1788, 0x1E352A9A)              # fadd s26, s20, s21
+    put(0x178C, 0x1E26C358)              # frintx s24, s26
+    put(0x1790, 0x1E274359)              # frinti s25, s26
+    put(0x1794, 0x1E244357)              # frintn s23, s26
+    put(0x1798, 0x1E6E1016)              # fmov d22, #1.0
+    put(0x179C, 0x1E60101B)              # fmov d27, #2.0
+    put(0x17A0, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -669,6 +719,9 @@ def build_libso() -> bytes:
     i_vwiden = dstr("vec_widen")
     i_vsat = dstr("vec_sat")
     i_vfpreduce = dstr("vec_fpreduce")
+    i_vhalve = dstr("vec_halve")
+    i_vpair = dstr("vec_pairlong")
+    i_fpimm = dstr("fp_imm")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -707,6 +760,9 @@ def build_libso() -> bytes:
     dynsym += sym(i_vwiden, 0x12, 1, 0x14E0, 0x78)
     dynsym += sym(i_vsat, 0x12, 1, 0x1560, 0x8C)
     dynsym += sym(i_vfpreduce, 0x12, 1, 0x1600, 0x64)
+    dynsym += sym(i_vhalve, 0x12, 1, 0x1680, 0x50)
+    dynsym += sym(i_vpair, 0x12, 1, 0x1700, 0x48)
+    dynsym += sym(i_fpimm, 0x12, 1, 0x1780, 0x24)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -1388,6 +1444,84 @@ int main() {
         CHECK(c.read(0x33078, 8) == 0xC002000000000000ULL);  // fcvtl2
     }
     {
+        // halving add/sub, rounding halving, rounding shift right
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        const uint32_t a[4] = {7u, 0xFFFFFFF9u, 3u, 0x80000000u};
+        const uint32_t b[4] = {2u, 4u, 3u, 1u};
+        const uint32_t s[4] = {100u, 0xFFFFFF9Cu, 0x80000000u, 0x7FFFFFFFu};
+        for (int i = 0; i < 4; ++i) {
+            c.write(0x34000 + i * 4, a[i], 4);
+            c.write(0x34010 + i * 4, b[i], 4);
+            c.write(0x34020 + i * 4, s[i], 4);
+        }
+        c.x[3] = 0x34000; c.x[4] = 0x34010; c.x[5] = 0x34020; c.x[9] = 0x35000;
+        arm64recomp::call_function(&c, 0x1680);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x35000, 8) == pk(4u, 0xFFFFFFFEu));
+        CHECK(c.read(0x35008, 8) == pk(3u, 0xC0000000u));  // shadd
+        CHECK(c.read(0x35010, 8) == pk(4u, 0x7FFFFFFEu));
+        CHECK(c.read(0x35018, 8) == pk(3u, 0x40000000u));  // uhadd
+        CHECK(c.read(0x35020, 8) == pk(5u, 0xFFFFFFFFu));
+        CHECK(c.read(0x35028, 8) == pk(3u, 0xC0000001u));  // srhadd
+        CHECK(c.read(0x35030, 8) == pk(5u, 0x7FFFFFFFu));
+        CHECK(c.read(0x35038, 8) == pk(3u, 0x40000001u));  // urhadd
+        CHECK(c.read(0x35040, 8) == pk(2u, 0xFFFFFFFAu));
+        CHECK(c.read(0x35048, 8) == pk(0u, 0xBFFFFFFFu));  // shsub
+        CHECK(c.read(0x35050, 8) == pk(2u, 0x7FFFFFFAu));
+        CHECK(c.read(0x35058, 8) == pk(0u, 0x3FFFFFFFu));  // uhsub
+        CHECK(c.read(0x35060, 8) == pk(25u, 0xFFFFFFE7u));
+        CHECK(c.read(0x35068, 8) == pk(0xE0000000u, 0x20000000u));  // srshr
+        CHECK(c.read(0x35070, 8) == pk(25u, 0x3FFFFFE7u));
+        CHECK(c.read(0x35078, 8) == pk(0x20000000u, 0x20000000u));  // urshr
+    }
+    {
+        // pairwise long add/accumulate: SADDLP/UADDLP/SADALP/UADALP
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        const uint16_t h0[8] = {1, 0xFFFE, 3, 4, 5, 0xFFFA, 7, 8};
+        for (int i = 0; i < 8; ++i) c.write(0x36000 + i * 2, h0[i], 2);
+        const uint32_t w9[4] = {100u, 0xFFFFFF38u, 300u, 400u};
+        for (int i = 0; i < 4; ++i) c.write(0x36020 + i * 4, w9[i], 4);
+        c.write(0x36040, 1000ULL, 8);
+        c.write(0x36048, 2000ULL, 8);
+        const uint16_t h10[4] = {100, 200, 300, 400};
+        for (int i = 0; i < 4; ++i) c.write(0x36060 + i * 2, h10[i], 2);
+        c.write(0x36070, 10u, 4);
+        c.write(0x36074, 20u, 4);
+        c.x[3] = 0x36000; c.x[4] = 0x36020; c.x[5] = 0x36040;
+        c.x[6] = 0x36060; c.x[7] = 0x36070; c.x[9] = 0x37000;
+        arm64recomp::call_function(&c, 0x1700);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x37000, 8) == pk(0xFFFFFFFFu, 7u));
+        CHECK(c.read(0x37008, 8) == 0ULL);  // saddlp q0
+        CHECK(c.read(0x37010, 8) == pk(0xFFFFu, 7u));
+        CHECK(c.read(0x37018, 8) == 0ULL);  // uaddlp q0
+        CHECK(c.read(0x37020, 8) == pk(0xFFFFFFFFu, 7u));
+        CHECK(c.read(0x37028, 8) == pk(0xFFFFFFFFu, 15u));  // saddlp q1
+        CHECK(c.read(0x37030, 8) == pk(0xFFFFu, 7u));
+        CHECK(c.read(0x37038, 8) == pk(0xFFFFu, 15u));  // uaddlp q1
+        CHECK(c.read(0x37040, 8) == 900ULL);
+        CHECK(c.read(0x37048, 8) == 2700ULL);  // sadalp
+        CHECK(c.read(0x37050, 8) == pk(0x136u, 0x2D0u));
+        CHECK(c.read(0x37058, 8) == 0ULL);  // uadalp
+    }
+    {
+        // scalar FMOV immediate and FRINTX/FRINTI
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        arm64recomp::call_function(&c, 0x1780);
+        CHECK(c.unsupported == 0);
+        CHECK((uint32_t)c.v[20] == 0x3F800000u);
+        CHECK((uint32_t)c.v[21] == 0x3F000000u);
+        CHECK((uint32_t)c.v[26] == 0x3FC00000u);
+        CHECK((uint32_t)c.v[23] == 0x40000000u);
+        CHECK((uint32_t)c.v[24] == 0x40000000u);
+        CHECK((uint32_t)c.v[25] == 0x40000000u);  // frintn/frintx/frinti
+        CHECK(c.v[22] == 0x3FF0000000000000ULL);
+        CHECK(c.v[27] == 0x4000000000000000ULL);  // fmov d, #imm
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -1614,6 +1748,23 @@ def main() -> int:
                  "fcvtn v12.2s, v2.2d", "fcvtn2 v12.4s, v2.2d",
                  "fcvtl v13.2d, v12.2s", "fcvtl2 v14.2d, v12.4s"]:
         assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_halve")
+    for line in ["shadd v2.4s, v0.4s, v1.4s", "uhadd v3.4s, v0.4s, v1.4s",
+                 "srhadd v4.4s, v0.4s, v1.4s", "urhadd v5.4s, v0.4s, v1.4s",
+                 "shsub v6.4s, v0.4s, v1.4s", "uhsub v7.4s, v0.4s, v1.4s",
+                 "srshr v11.4s, v10.4s, #2", "urshr v12.4s, v10.4s, #2"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_pairlong")
+    for line in ["saddlp v2.2s, v0.4h", "uaddlp v3.2s, v0.4h",
+                 "saddlp v4.4s, v0.8h", "uaddlp v5.4s, v0.8h",
+                 "sadalp v8.2d, v9.4s", "uadalp v11.2s, v10.4h"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "fp_imm")
+    for line in ["fmov s20, #0x3f800000", "fmov s21, #0x3f000000",
+                 "fadd s26, s20, s21", "frintx s24, s26", "frinti s25, s26",
+                 "frintn s23, s26", "fmov d22, #0x3ff0000000000000",
+                 "fmov d27, #0x4000000000000000"]:
+        assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -1627,7 +1778,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 31 functions" in r.stdout, r.stdout
+    assert "Recompiled 34 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
