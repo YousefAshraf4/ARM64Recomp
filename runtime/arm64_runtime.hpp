@@ -76,7 +76,7 @@ struct Context {
     inline uint8_t* page(uint64_t addr) {
         uint64_t base = addr & ~0xFFFULL;
         unsigned slot = (unsigned)((base >> 12) & (PAGE_CACHE_SLOTS - 1));
-        if (page_cache_base[slot] == base && page_cache_ptr[slot]) return page_cache_ptr[slot];
+        if (__builtin_expect(page_cache_base[slot] == base && page_cache_ptr[slot] != nullptr, 1)) return page_cache_ptr[slot];
         auto it = pages.find(base);
         uint8_t* raw;
         if (it == pages.end()) {
