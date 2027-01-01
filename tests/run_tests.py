@@ -745,6 +745,9 @@ def build_libso() -> bytes:
     # aes_ops at 0x1940
     put(0x1940, 0x4E284820)              # aese v0.16b, v1.16b
     put(0x1944, RET)
+    # sha_ops at 0x1950
+    put(0x1950, 0x5E280820)              # sha1h s0, s1
+    put(0x1954, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -808,6 +811,7 @@ def build_libso() -> bytes:
     i_dotidx = dstr("dotidx_ops")
     i_complex = dstr("complex_ops")
     i_aes = dstr("aes_ops")
+    i_sha = dstr("sha_ops")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -857,6 +861,7 @@ def build_libso() -> bytes:
     dynsym += sym(i_dotidx, 0x12, 1, 0x1920, 0x08)
     dynsym += sym(i_complex, 0x12, 1, 0x1930, 0x0C)
     dynsym += sym(i_aes, 0x12, 1, 0x1940, 0x08)
+    dynsym += sym(i_sha, 0x12, 1, 0x1950, 0x08)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -1833,6 +1838,16 @@ int main() {
         CHECK(c.vhi[0] == 0x5c219c27615dd9b0ULL);
     }
     {
+        // SHA fixed rotate
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.v[1] = 0x12345678ULL;
+        c.vhi[1] = 0;
+        arm64recomp::call_function(&c, 0x1950);
+        CHECK(c.unsupported == 0);
+        CHECK(c.v[0] == 0x048d159eULL);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -2111,6 +2126,8 @@ def main() -> int:
         assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "aes_ops")
     assert "aese v0.16b, v1.16b" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "sha_ops")
+    assert "sha1h s0, s1" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -2124,7 +2141,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 42 functions" in r.stdout, r.stdout
+    assert "Recompiled 43 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
@@ -2177,7 +2194,7 @@ def main() -> int:
         fid = up["file"]["id"]
 
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "functions"})
-        assert r["ok"] and "42 functions discovered" in r["output"], r["output"][:300]
+        assert r["ok"] and "43 functions discovered" in r["output"], r["output"][:300]
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "disasm", "func": "sum_to"})
         assert r["ok"] and "add w1, w1, w2" in r["output"], r["output"]
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "libinfo", "symbols": True})
