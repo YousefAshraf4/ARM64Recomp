@@ -336,9 +336,10 @@ Useful things to remember:
   NEON vector instructions work: loads and stores, `LD1`/`ST1` (multiple and
   single structure), `DUP`, `INS`, `UMOV`, `MOVI`, arithmetic, compares,
   `SMAX`/`SMIN`, logical, shifts, reductions, permutes (`ZIP`/`UZP`/`TRN`/
-  `EXT`), pairwise `ADDP` and `FADD`/`FMUL`/`FMLA` and other vector float ops.
-  Some vector instructions are still missing (narrowing, widening long ops);
-  they are reported as warnings.
+  `EXT`), pairwise `ADDP`, narrowing and widening (`XTN`, `SHRN`, `SADDL`,
+  `SMULL`, ...), and `FADD`/`FMUL`/`FMLA`/`FMAX`/`FMIN`/`SCVTF`/`FRINT*` and
+  other vector float ops. Some vector instructions are still missing
+  (saturating arithmetic, half precision); they are reported as warnings.
 - Atomics (`LDXR`/`STXR`/`LDAR`/`STLR` and LSE `CAS`/`LDADD`/`SWP`) run as
   plain loads and stores. `STXR` always reports success. This is enough for
   single-threaded game code, not for real threads.

@@ -81,6 +81,10 @@ def disasm(ins: Insn) -> str:
     if k == "ret":
         return "ret" if ins.rn == 30 else f"ret {gpr(ins.rn, 1)}"
 
+    if k == "fcsel":
+        return f"fcsel {_fpr(ins.rd, ins.ftype)}, {_fpr(ins.rn, ins.ftype)}, {_fpr(ins.rm, ins.ftype)}, {COND_NAMES[ins.cond]}"
+    if k == "fccmp":
+        return f"fccmp {_fpr(ins.rn, ins.ftype)}, {_fpr(ins.rm, ins.ftype)}, #0x{ins.imm:x}, {COND_NAMES[ins.cond]}"
     if k == "fp2":
         r = _fpr(ins.rd, ins.ftype)
         return f"{ins.name} {r}, {_fpr(ins.rn, ins.ftype)}, {_fpr(ins.rm, ins.ftype)}"
@@ -192,6 +196,28 @@ def disasm(ins: Insn) -> str:
     if k == "vec_fp_misc":
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}"
+    if k in ("vec_fp_minmax", "vec_fp_cvt_int", "vec_fp_rint"):
+        t = _vec_type(ins.size, ins.option)
+        if k == "vec_fp_minmax":
+            return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}"
+    if k in ("vec_xtn", "vec_shrn"):
+        nl = _lane_type(ins.size)
+        wl = _lane_type(ins.size * 2)
+        dc = (64 << (1 if ins.option else 0)) // ins.size
+        sc = 64 // ins.size
+        nm = ins.name + ("2" if ins.option else "")
+        tail = f", #{ins.imm}" if k == "vec_shrn" else ""
+        return f"{nm} v{ins.rd}.{dc}{nl}, v{ins.rn}.{sc}{wl}{tail}"
+    if k == "vec_widen3":
+        nl = _lane_type(ins.size)
+        wl = _lane_type(ins.size * 2)
+        dc = 64 // ins.size
+        nc = (64 << (1 if ins.option else 0)) // ins.size
+        nm = ins.name + ("2" if ins.option else "")
+        if ins.name in ("saddw", "uaddw", "ssubw", "usubw"):
+            return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{dc}{wl}, v{ins.rm}.{nc}{nl}"
+        return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{nc}{nl}, v{ins.rm}.{nc}{nl}"
     if k == "vec_ldst_multi":
         t = _vec_type(ins.size, ins.option)
         regs = ", ".join(f"v{(ins.rd + i) % 32}.{t}" for i in range(ins.nregs))

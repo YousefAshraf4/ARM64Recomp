@@ -175,8 +175,9 @@ Floating point (single `S` and double `D`): `FMOV` (register, GPR and FP),
 `FMADD`, `FMSUB`, `FNMADD`, `FNMSUB`, `FABS`, `FNEG`, `FSQRT`, `FRINTN`,
 `FRINTP`, `FRINTM`, `FRINTZ`, `FRINTA`, `FCMP`, `FCMPE`, `FCVT` (S<->D),
 `SCVTF`, `UCVTF`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`,
-`FCVTZS`/`ZU`, `FCVTAS`/`AU`, and scalar `LDR`/`STR` of `S`/`D` registers
-(unsigned offset, unscaled, pre-index, post-index and register offset).
+`FCVTZS`/`ZU`, `FCVTAS`/`AU`, `FCSEL`, `FCCMP`, and scalar `LDR`/`STR` of
+`S`/`D` registers (unsigned offset, unscaled, pre-index, post-index and
+register offset).
 NEON/SIMD vectors (64-bit D and 128-bit Q forms, lanes in `Context::v` and
 `Context::vhi`): 128-bit `LDR`/`STR Q` and `LDP`/`STP` (Q, D and S registers
 with offset, pre-index, post-index, unscaled and register-offset modes);
@@ -190,11 +191,16 @@ element), `INS` (general), `UMOV`;
 two-register misc (`NOT`/`CNT`/`REV64`/`REV32`/`REV16`/`CLS`/`CLZ`/`ABS`/
 `NEG` and compares with zero), shifts by immediate (`SHL`/`SSHR`/`USHR`),
 variable shifts (`SSHL`/`USHL`), long shifts (`SSHLL`/`USHLL`/`SSHLL2`/
-`USHLL2`, covers `SXTL`/`UXTL`), across-vector reductions (`ADDV`/`SMAXV`/
+`USHLL2`, covers `SXTL`/`UXTL`), narrowing (`XTN`/`XTN2`, `SHRN`/`SHRN2`/
+`RSHRN`/`RSHRN2`), widening three-different arithmetic (`SADDL`/`UADDL`/
+`SSUBL`/`USUBL`/`SADDW`/`UADDW`/`SSUBW`/`USUBW`/`SMULL`/`UMULL`/`SMLAL`/
+`UMLAL`/`SMLSL`/`UMLSL`/`SABDL`/`UABDL`/`SABAL`/`UABAL` with `2` variants),
+across-vector reductions (`ADDV`/`SMAXV`/
 `SMINV`/`UMAXV`/`UMINV`/`SADDLV`/`UADDLV`), permutes (`ZIP1`/`ZIP2`/`UZP1`/
 `UZP2`/`TRN1`/`TRN2`/`EXT`), pairwise `ADDP`, vector floating point (`FADD`/`FSUB`/`FMUL`/
-`FDIV`/`FMLA`/`FMLS`, `FCMEQ`/`FCMGE`/`FCMGT`, `FABS`/`FNEG`/`FSQRT`/
-`FCVTZS`/`FCVTZU`).
+`FDIV`/`FMLA`/`FMLS`, `FMAX`/`FMIN`/`FMAXNM`/`FMINNM`, `FCMEQ`/`FCMGE`/`FCMGT`,
+`FABS`/`FNEG`/`FSQRT`/`FCVTZS`/`FCVTZU`, `SCVTF`/`UCVTF`, `FRINTN`/`FRINTP`/
+`FRINTM`/`FRINTZ`/`FRINTA`/`FRINTX`/`FRINTI`).
 
 System: `NOP`, `PRFM` prefetch hints, hints and memory barriers (as no-ops),
 `SVC` (logged), `MRS`/`MSR` for `NZCV`, `FPCR`, `FPSR`, `TPIDR_EL0`,
@@ -209,8 +215,8 @@ Generated code is emitted as straight-line C++ with `goto` for internal
 branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
-Not supported yet: several NEON/SIMD instructions (narrowing shifts,
-widening/pairwise long arithmetic, half-precision 16-bit floating point),
+Not supported yet: several NEON/SIMD instructions (saturating and rounding
+arithmetic, half-precision 16-bit floating point, dot product, cryptography),
 pointer authentication, and some system instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 

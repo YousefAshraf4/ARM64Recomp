@@ -541,6 +541,8 @@ def parse_insn(word: int, addr: int) -> Insn:
         0x0E20D400: "fadd", 0x0EA0D400: "fsub", 0x2E20DC00: "fmul",
         0x2E20FC00: "fdiv", 0x0E20CC00: "fmla", 0x0EA0CC00: "fmls",
         0x0E20E400: "fcmeq", 0x2E20E400: "fcmge", 0x2EA0E400: "fcmgt",
+        0x0E20F400: "fmax", 0x0EA0F400: "fmin",
+        0x0E20C400: "fmaxnm", 0x0EA0C400: "fminnm",
     }.get(word & 0xBFA0FC00)
     if fp3_names:
         sz = (word >> 22) & 1
@@ -552,7 +554,13 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rd = word & 31
         i.rn = (word >> 5) & 31
         i.rm = (word >> 16) & 31
-        return done("vec_fp_cmp" if fp3_names.startswith("fc") else "vec_fp_bin", fp3_names)
+        if fp3_names.startswith("fc"):
+            kname = "vec_fp_cmp"
+        elif fp3_names in ("fmax", "fmin", "fmaxnm", "fminnm"):
+            kname = "vec_fp_minmax"
+        else:
+            kname = "vec_fp_bin"
+        return done(kname, fp3_names)
 
     # ---- FP: vector two-register miscellaneous (FABS/FNEG/FSQRT/FCVTZ) ---
     if (word & 0x9FBE0C00) == 0x0EA00800:
@@ -571,6 +579,47 @@ def parse_insn(word: int, addr: int) -> Insn:
                 i.rd = word & 31
                 i.rn = (word >> 5) & 31
                 return done("vec_fp_misc", fp_names)
+
+    # ---- FP: vector int/float conversion and rounding ---------------------
+    fp_rk = {
+        0x0E21D800: "scvtf", 0x2E21D800: "ucvtf",
+        0x0E218800: "frintn", 0x0EA18800: "frintp", 0x0E219800: "frintm",
+        0x0EA19800: "frintz", 0x2E218800: "frinta", 0x2E219800: "frintx",
+        0x2EA19800: "frinti",
+    }.get(word & 0xBFBFFC00)
+    if fp_rk:
+        sz = (word >> 22) & 1
+        q = (word >> 30) & 1
+        if sz == 1 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 32 << sz
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_fp_cvt_int" if fp_rk in ("scvtf", "ucvtf") else "vec_fp_rint", fp_rk)
+
+    # ---- NEON: widening three-different arithmetic -------------------------
+    widen = {
+        0x0E200000: "saddl", 0x2E200000: "uaddl",
+        0x0E201000: "saddw", 0x2E201000: "uaddw",
+        0x0E202000: "ssubl", 0x2E202000: "usubl",
+        0x0E203000: "ssubw", 0x2E203000: "usubw",
+        0x0E205000: "sabal", 0x2E205000: "uabal",
+        0x0E207000: "sabdl", 0x2E207000: "uabdl",
+        0x0E208000: "smlal", 0x2E208000: "umlal",
+        0x0E20A000: "smlsl", 0x2E20A000: "umlsl",
+        0x0E20C000: "smull", 0x2E20C000: "umull",
+    }.get(word & 0xBF20FC00)
+    if widen:
+        size = (word >> 22) & 3
+        if size == 3:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.option = (word >> 30) & 1
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_widen3", widen)
 
     # ---- NEON: permutes (ZIP/UZP/TRN) and pairwise ADDP -------------------
     perm = {0x0E003800: "zip1", 0x0E007800: "zip2", 0x0E001800: "uzp1",
@@ -632,10 +681,18 @@ def parse_insn(word: int, addr: int) -> Insn:
             (0, 4): "cls", (1, 4): "clz", (0, 5): "cnt", (1, 5): "not",
             (0, 8): "cmgt_zero", (1, 8): "cmge_zero", (0, 9): "cmeq_zero",
             (1, 9): "cmle_zero", (0, 10): "cmlt_zero",
-            (0, 11): "abs", (1, 11): "neg",
+            (0, 11): "abs", (1, 11): "neg", (0, 18): "xtn",
         }.get((u, op))
         if names is None:
             return done("unsupported", ".inst", False)
+        if names == "xtn":
+            if sz == 3:
+                return done("unsupported", ".inst", False)
+            i.size = 8 << sz
+            i.option = q
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            return done("vec_xtn", "xtn")
         if names == "rev64" and sz == 3:
             return done("unsupported", ".inst", False)
         if names == "rev32" and sz >= 2:
@@ -731,6 +788,24 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rn = (word >> 5) & 31
         return done("vec_copy", "umov")
 
+    # ---- NEON: shift right narrow (SHRN/RSHRN, immediate) -----------------
+    if (word & 0xBF80FC00) in (0x0F008400, 0x0F008C00):
+        immh = (word >> 19) & 0xF
+        immb = (word >> 16) & 7
+        if immh == 0 or (immh & 8):
+            return done("unsupported", ".inst", False)
+        esize = 8 << (immh.bit_length() - 1)
+        imm7 = (immh << 3) | immb
+        shift = 2 * esize - imm7
+        if shift < 1 or shift > esize:
+            return done("unsupported", ".inst", False)
+        i.size = esize
+        i.option = (word >> 30) & 1
+        i.imm = shift
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_shrn", "rshrn" if (word & 0x800) else "shrn")
+
     # ---- NEON: shift by immediate (SHL/SSHR/USHR) ------------------------
     if (word & 0xBF80FC00) == 0x0F005400 or (word & 0x9F80FC00) == 0x0F000400:
         immh = (word >> 19) & 0xF
@@ -817,6 +892,28 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.ra = (word >> 10) & 31
         i.rm = (word >> 16) & 31
         return done("fp3", fp3_names[(o1 << 1) | o0])
+
+    # ---- Floating point: FCSEL and FCCMP ----------------------------------
+    if (word & 0xFF200C00) == 0x1E200C00:
+        ftype = (word >> 22) & 3
+        if ftype > 1:
+            return done("unsupported", ".inst", False)
+        i.ftype = ftype
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        i.cond = (word >> 12) & 0xF
+        return done("fcsel", "fcsel")
+    if (word & 0xFF200C10) == 0x1E200400:
+        ftype = (word >> 22) & 3
+        if ftype > 1:
+            return done("unsupported", ".inst", False)
+        i.ftype = ftype
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        i.cond = (word >> 12) & 0xF
+        i.imm = word & 0xF
+        return done("fccmp", "fccmp")
 
     # ---- Floating point: scalar data processing (2 source) ---------------
     if (word & 0xFF200C00) == 0x1E200800:

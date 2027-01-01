@@ -25,6 +25,12 @@ VEC_IMM_OP = {"movi": 0, "mvni": 1, "orr_imm": 2, "bic_imm": 3}
 VEC_FP_OP = {"fadd": 0, "fsub": 1, "fmul": 2, "fdiv": 3, "fmla": 4, "fmls": 5}
 VEC_FP_CMP_OP = {"fcmeq": 0, "fcmge": 1, "fcmgt": 2}
 VEC_FP_MISC_OP = {"fabs": 0, "fneg": 1, "fsqrt": 2, "fcvtzs": 3, "fcvtzu": 4}
+VEC_FP_MINMAX_OP = {"fmax": 0, "fmaxnm": 1, "fmin": 2, "fminnm": 3}
+VEC_FP_RINT_OP = {"frintn": 0, "frintp": 1, "frintm": 2, "frintz": 3, "frinta": 4,
+                  "frintx": 5, "frinti": 6}
+VEC_WIDEN_OP = {"saddl": 0, "uaddl": 0, "ssubl": 1, "usubl": 1, "saddw": 2, "uaddw": 2,
+                "ssubw": 3, "usubw": 3, "smull": 4, "umull": 4, "sabdl": 5, "uabdl": 5,
+                "sabal": 6, "uabal": 6, "smlal": 7, "umlal": 7, "smlsl": 8, "umlsl": 8}
 VEC_ACROSS_OP = {"addv": 0, "smaxv": 1, "sminv": 2, "umaxv": 3, "uminv": 4,
                  "saddlv": 5, "uaddlv": 6}
 VEC_PERM_OP = {"zip1": 0, "zip2": 1, "uzp1": 2, "uzp2": 3, "trn1": 4, "trn2": 5}
@@ -312,6 +318,17 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         return
 
     # ---- floating point ---------------------------------------------------
+    if k == "fcsel":
+        out.append(f"c->v[{ins.rd}] = a64::cond_ok(c->flags, {ins.cond}) ? c->v[{ins.rn}] : c->v[{ins.rm}];")
+        go(next_pc)
+        return
+    if k == "fccmp":
+        out.append(f"if (a64::cond_ok(c->flags, {ins.cond})) ")
+        out.append(f"    c->flags = a64::fp_cmp_flags(c->v[{ins.rn}], c->v[{ins.rm}], {ins.ftype});")
+        out.append("else")
+        out.append(f"    c->flags = {hx(ins.imm << 28)};")
+        go(next_pc)
+        return
     if k == "fp2":
         out.append(f"c->v[{ins.rd}] = a64::fp2_op({FP2_OP[ins.name]}, c->v[{ins.rn}], "
                    f"c->v[{ins.rm}], {ins.ftype});")
@@ -541,6 +558,39 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
     if k == "vec_fp_misc":
         q = "true" if ins.option else "false"
         out.append(f"a64::vec_fp_misc(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_FP_MISC_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_fp_minmax":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_fp_minmax(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_FP_MINMAX_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_fp_cvt_int":
+        q = "true" if ins.option else "false"
+        uns = "true" if ins.name == "ucvtf" else "false"
+        out.append(f"a64::vec_fp_cvt_int(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {uns});")
+        go(next_pc)
+        return
+    if k == "vec_fp_rint":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_fp_rint(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_FP_RINT_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_xtn":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_xtn(c, {ins.rd}, {ins.rn}, {ins.size}, {q});")
+        go(next_pc)
+        return
+    if k == "vec_shrn":
+        q = "true" if ins.option else "false"
+        rnd = "true" if ins.name == "rshrn" else "false"
+        out.append(f"a64::vec_shrn(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {ins.imm}, {rnd});")
+        go(next_pc)
+        return
+    if k == "vec_widen3":
+        q = "true" if ins.option else "false"
+        sgn = "true" if ins.name.startswith("s") else "false"
+        out.append(f"a64::vec_widen3(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {sgn}, {VEC_WIDEN_OP[ins.name]});")
         go(next_pc)
         return
     if k == "vec_ldst_multi":

@@ -482,6 +482,79 @@ def build_libso() -> bytes:
     put(0x13FC, 0xFC257841)              # str d1, [x2, x5, lsl #3]
     put(0x1400, 0xFC657840)              # ldr d0, [x2, x5, lsl #3]
     put(0x1404, RET)
+    # vec_cvt at 0x1420: fmax/fmin/fmaxnm/fminnm, scvtf/ucvtf, frint*, xtn, shrn
+    put(0x1420, 0x3DC00060)              # ldr q0, [x3]
+    put(0x1424, 0x3DC00081)              # ldr q1, [x4]
+    put(0x1428, 0x4E21F402)              # fmax v2.4s, v0.4s, v1.4s
+    put(0x142C, 0x4EA1F403)              # fmin v3.4s, v0.4s, v1.4s
+    put(0x1430, 0x3DC000A5)              # ldr q5, [x5]
+    put(0x1434, 0x3DC000C6)              # ldr q6, [x6]
+    put(0x1438, 0x4E21C404)              # fmaxnm v4.4s, v0.4s, v1.4s
+    put(0x143C, 0x4EA6C4A7)              # fminnm v7.4s, v5.4s, v6.4s
+    put(0x1440, 0x4E26F4A8)              # fmax v8.4s, v5.4s, v6.4s
+    put(0x1444, 0x3DC000EA)              # ldr q10, [x7]
+    put(0x1448, 0x4E21D94B)              # scvtf v11.4s, v10.4s
+    put(0x144C, 0x6E21D94C)              # ucvtf v12.4s, v10.4s
+    put(0x1450, 0x3DC0010D)              # ldr q13, [x8]
+    put(0x1454, 0x4E2189AE)              # frintn v14.4s, v13.4s
+    put(0x1458, 0x4EA189AF)              # frintp v15.4s, v13.4s
+    put(0x145C, 0x4E2199B0)              # frintm v16.4s, v13.4s
+    put(0x1460, 0x4EA199B1)              # frintz v17.4s, v13.4s
+    put(0x1464, 0x6E2189B2)              # frinta v18.4s, v13.4s
+    put(0x1468, 0x0E612953)              # xtn v19.4h, v10.4s
+    put(0x146C, 0x4E612953)              # xtn2 v19.8h, v10.4s
+    put(0x1470, 0x0F1C8554)              # shrn v20.4h, v10.4s, #4
+    put(0x1474, 0x0F1C8D55)              # rshrn v21.4h, v10.4s, #4
+    put(0x1478, 0x4F1C8556)              # shrn2 v22.8h, v10.4s, #4
+    put(0x147C, 0xD503201F)              # nop
+    put(0x1480, 0x3C810522)              # str q2, [x9], #16
+    put(0x1484, 0x3C810523)              # str q3, [x9], #16
+    put(0x1488, 0x3C810524)              # str q4, [x9], #16
+    put(0x148C, 0x3C810527)              # str q7, [x9], #16
+    put(0x1490, 0x3C810528)              # str q8, [x9], #16
+    put(0x1494, 0x3C81052B)              # str q11, [x9], #16
+    put(0x1498, 0x3C81052C)              # str q12, [x9], #16
+    put(0x149C, 0x3C81052E)              # str q14, [x9], #16
+    put(0x14A0, 0x3C81052F)              # str q15, [x9], #16
+    put(0x14A4, 0x3C810530)              # str q16, [x9], #16
+    put(0x14A8, 0x3C810531)              # str q17, [x9], #16
+    put(0x14AC, 0x3C810532)              # str q18, [x9], #16
+    put(0x14B0, 0x3C810533)              # str q19, [x9], #16
+    put(0x14B4, 0x3C810534)              # str q20, [x9], #16
+    put(0x14B8, 0x3C810535)              # str q21, [x9], #16
+    put(0x14BC, 0x3C810536)              # str q22, [x9], #16
+    put(0x14C0, RET)
+    # vec_widen at 0x14E0: widening ops, FCSEL/FCCMP
+    put(0x14E0, 0x4C407460)              # ld1 {v0.8h}, [x3]
+    put(0x14E4, 0x4C407481)              # ld1 {v1.8h}, [x4]
+    put(0x14E8, 0x3DC000A6)              # ldr q6, [x5]
+    put(0x14EC, 0x3DC000CA)              # ldr q10, [x6]
+    put(0x14F0, 0x0E610002)              # saddl v2.4s, v0.4h, v1.4h
+    put(0x14F4, 0x2E610003)              # uaddl v3.4s, v0.4h, v1.4h
+    put(0x14F8, 0x4E610004)              # saddl2 v4.4s, v0.8h, v1.8h
+    put(0x14FC, 0x0E6110C5)              # saddw v5.4s, v6.4s, v1.4h
+    put(0x1500, 0x0E612007)              # ssubl v7.4s, v0.4h, v1.4h
+    put(0x1504, 0x0E61C008)              # smull v8.4s, v0.4h, v1.4h
+    put(0x1508, 0x2E61C009)              # umull v9.4s, v0.4h, v1.4h
+    put(0x150C, 0x0E61800A)              # smlal v10.4s, v0.4h, v1.4h
+    put(0x1510, 0x0E61700B)              # sabdl v11.4s, v0.4h, v1.4h
+    put(0x1514, 0x6B0800FF)              # cmp w7, w8
+    put(0x1518, 0x1E750E96)              # fcsel d22, d20, d21, eq
+    put(0x151C, 0x1E751E97)              # fcsel d23, d20, d21, ne
+    put(0x1520, 0x1E75068F)              # fccmp d20, d21, #0xF, eq
+    put(0x1524, 0xD53B4201)              # mrs x1, nzcv
+    put(0x1528, 0x1E75068F)              # fccmp d20, d21, #0xF, eq
+    put(0x152C, 0xD53B4202)              # mrs x2, nzcv
+    put(0x1530, 0x3C810522)              # str q2, [x9], #16
+    put(0x1534, 0x3C810523)              # str q3, [x9], #16
+    put(0x1538, 0x3C810524)              # str q4, [x9], #16
+    put(0x153C, 0x3C810525)              # str q5, [x9], #16
+    put(0x1540, 0x3C810527)              # str q7, [x9], #16
+    put(0x1544, 0x3C810528)              # str q8, [x9], #16
+    put(0x1548, 0x3C810529)              # str q9, [x9], #16
+    put(0x154C, 0x3C81052A)              # str q10, [x9], #16
+    put(0x1550, 0x3C81052B)              # str q11, [x9], #16
+    put(0x1554, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -530,6 +603,8 @@ def build_libso() -> bytes:
     i_vacross = dstr("vec_across")
     i_vperm = dstr("vec_perm")
     i_vmem = dstr("vec_mem")
+    i_vcvt = dstr("vec_cvt")
+    i_vwiden = dstr("vec_widen")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -564,6 +639,8 @@ def build_libso() -> bytes:
     dynsym += sym(i_vacross, 0x12, 1, 0x1320, 0x30)
     dynsym += sym(i_vperm, 0x12, 1, 0x1360, 0x64)
     dynsym += sym(i_vmem, 0x12, 1, 0x13E0, 0x28)
+    dynsym += sym(i_vcvt, 0x12, 1, 0x1420, 0xA4)
+    dynsym += sym(i_vwiden, 0x12, 1, 0x14E0, 0x78)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -1062,6 +1139,100 @@ int main() {
         CHECK(c.v[0] == 0x1111111122222222ULL);
     }
     {
+        // vector fmax/fmin, conversions, rounding, XTN and SHRN
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        const uint32_t w3[4] = {0xC0000000u, 0x40400000u, 0xBF800000u, 0x40A00000u};
+        const uint32_t w4[4] = {0x3F800000u, 0xC0400000u, 0x40800000u, 0x40000000u};
+        const uint32_t w5[4] = {0x7FC00000u, 0x40000000u, 0x40400000u, 0xBF800000u};
+        const uint32_t w6[4] = {0x3F800000u, 0x7FC00000u, 0xC0000000u, 0x40800000u};
+        const uint32_t w7[4] = {0xFFFFFFFCu, 7u, 1000u, 0xFFFFFFFFu};
+        const uint32_t w8[4] = {0xBFC00000u, 0x40100000u, 0xC0300000u, 0x40F00000u};
+        for (int i = 0; i < 4; ++i) {
+            c.write(0x2E000 + i * 4, w3[i], 4); c.write(0x2E020 + i * 4, w4[i], 4);
+            c.write(0x2E040 + i * 4, w5[i], 4); c.write(0x2E060 + i * 4, w6[i], 4);
+            c.write(0x2E080 + i * 4, w7[i], 4); c.write(0x2E0A0 + i * 4, w8[i], 4);
+        }
+        c.x[3] = 0x2E000; c.x[4] = 0x2E020; c.x[5] = 0x2E040; c.x[6] = 0x2E060;
+        c.x[7] = 0x2E080; c.x[8] = 0x2E0A0; c.x[9] = 0x2F000;
+        arm64recomp::call_function(&c, 0x1420);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x2F000, 8) == 0x404000003F800000ULL);
+        CHECK(c.read(0x2F008, 8) == 0x40A0000040800000ULL);  // fmax
+        CHECK(c.read(0x2F010, 8) == 0xC0400000C0000000ULL);
+        CHECK(c.read(0x2F018, 8) == 0x40000000BF800000ULL);  // fmin
+        CHECK(c.read(0x2F020, 8) == 0x404000003F800000ULL);  // fmaxnm
+        CHECK(c.read(0x2F030, 8) == 0x400000003F800000ULL);
+        CHECK(c.read(0x2F038, 8) == 0xBF800000C0000000ULL);  // fminnm (NaN handled)
+        CHECK(c.read(0x2F040, 8) == 0x7FC000007FC00000ULL);
+        CHECK(c.read(0x2F048, 8) == 0x4080000040400000ULL);  // fmax (NaN propagates)
+        CHECK(c.read(0x2F050, 8) == 0x40E00000C0800000ULL);
+        CHECK(c.read(0x2F058, 8) == 0xBF800000447A0000ULL);  // scvtf
+        CHECK(c.read(0x2F060, 8) == 0x40E000004F800000ULL);
+        CHECK(c.read(0x2F068, 8) == 0x4F800000447A0000ULL);  // ucvtf
+        CHECK(c.read(0x2F070, 8) == 0x40000000C0000000ULL);
+        CHECK(c.read(0x2F078, 8) == 0x41000000C0400000ULL);  // frintn
+        CHECK(c.read(0x2F080, 8) == 0x40400000BF800000ULL);
+        CHECK(c.read(0x2F088, 8) == 0x41000000C0000000ULL);  // frintp
+        CHECK(c.read(0x2F090, 8) == 0x40000000C0000000ULL);
+        CHECK(c.read(0x2F098, 8) == 0x40E00000C0400000ULL);  // frintm
+        CHECK(c.read(0x2F0A0, 8) == 0x40000000BF800000ULL);
+        CHECK(c.read(0x2F0A8, 8) == 0x40E00000C0000000ULL);  // frintz
+        CHECK(c.read(0x2F0B0, 8) == 0x40000000C0000000ULL);
+        CHECK(c.read(0x2F0B8, 8) == 0x41000000C0400000ULL);  // frinta
+        CHECK(c.read(0x2F0C0, 8) == 0xFFFF03E80007FFFCULL);
+        CHECK(c.read(0x2F0C8, 8) == 0xFFFF03E80007FFFCULL);  // xtn/xtn2
+        CHECK(c.read(0x2F0D0, 8) == 0xFFFF003E0000FFFFULL);  // shrn
+        CHECK(c.read(0x2F0E0, 8) == 0x0000003F00000000ULL);  // rshrn
+        CHECK(c.read(0x2F0F0, 8) == 0ULL);
+        CHECK(c.read(0x2F0F8, 8) == 0xFFFF003E0000FFFFULL);  // shrn2
+    }
+    {
+        // widening three-different ops, FCSEL and FCCMP
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        const uint16_t h0[8] = {1, 0xFFFE, 3, 4, 5, 0xFFFA, 7, 8};
+        const uint16_t h1[8] = {10, 20, 0xFFE2, 40, 50, 60, 0xFFBA, 80};
+        for (int i = 0; i < 8; ++i) {
+            c.write(0x2C000 + i * 2, h0[i], 2);
+            c.write(0x2C020 + i * 2, h1[i], 2);
+        }
+        const uint32_t wide[4] = {100, 200, 300, 400};
+        const uint32_t acc[4] = {1000, 2000, 3000, 4000};
+        for (int i = 0; i < 4; ++i) {
+            c.write(0x2C040 + i * 4, wide[i], 4);
+            c.write(0x2C060 + i * 4, acc[i], 4);
+        }
+        c.x[3] = 0x2C000; c.x[4] = 0x2C020; c.x[5] = 0x2C040; c.x[6] = 0x2C060;
+        c.x[9] = 0x2D000; c.x[7] = 5; c.x[8] = 5;
+        c.v[20] = 0x3FF8000000000000ULL;  // 1.5
+        c.v[21] = 0x4004000000000000ULL;  // 2.5
+        arm64recomp::call_function(&c, 0x14E0);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x2D000, 8) == 0x000000120000000BULL);
+        CHECK(c.read(0x2D008, 8) == 0x0000002CFFFFFFE5ULL);  // saddl
+        CHECK(c.read(0x2D010, 8) == 0x000100120000000BULL);
+        CHECK(c.read(0x2D018, 8) == 0x0000002C0000FFE5ULL);  // uaddl
+        CHECK(c.read(0x2D020, 8) == 0x0000003600000037ULL);
+        CHECK(c.read(0x2D028, 8) == 0x00000058FFFFFFC1ULL);  // saddl2
+        CHECK(c.read(0x2D030, 8) == 0x000000DC0000006EULL);
+        CHECK(c.read(0x2D038, 8) == 0x000001B80000010EULL);  // saddw
+        CHECK(c.read(0x2D040, 8) == 0xFFFFFFEAFFFFFFF7ULL);
+        CHECK(c.read(0x2D048, 8) == 0xFFFFFFDC00000021ULL);  // ssubl
+        CHECK(c.read(0x2D050, 8) == 0xFFFFFFD80000000AULL);
+        CHECK(c.read(0x2D058, 8) == 0x000000A0FFFFFFA6ULL);  // smull
+        CHECK(c.read(0x2D060, 8) == 0x0013FFD80000000AULL);
+        CHECK(c.read(0x2D068, 8) == 0x000000A00002FFA6ULL);  // umull
+        CHECK(c.read(0x2D070, 8) == 0x000007A8000003F2ULL);
+        CHECK(c.read(0x2D078, 8) == 0x0000104000000B5EULL);  // smlal
+        CHECK(c.read(0x2D080, 8) == 0x0000001600000009ULL);
+        CHECK(c.read(0x2D088, 8) == 0x0000002400000021ULL);  // sabdl
+        CHECK(c.v[22] == 0x3FF8000000000000ULL);
+        CHECK(c.v[23] == 0x4004000000000000ULL);
+        CHECK((c.x[1] & 0xFFFFFFFFULL) == 0x80000000ULL);
+        CHECK((c.x[2] & 0xFFFFFFFFULL) == 0xF0000000ULL);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -1252,6 +1423,25 @@ def main() -> int:
                  "str q0, [x2, x5, lsl #4]", "ldur q3, [x2, #0x20]",
                  "ldr q4, [x2, x5, lsl #4]"]:
         assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_cvt")
+    for line in ["fmax v2.4s, v0.4s, v1.4s", "fmin v3.4s, v0.4s, v1.4s",
+                 "fmaxnm v4.4s, v0.4s, v1.4s", "fminnm v7.4s, v5.4s, v6.4s",
+                 "scvtf v11.4s, v10.4s", "ucvtf v12.4s, v10.4s",
+                 "frintn v14.4s, v13.4s", "frintp v15.4s, v13.4s",
+                 "frintm v16.4s, v13.4s", "frintz v17.4s, v13.4s",
+                 "frinta v18.4s, v13.4s", "xtn v19.4h, v10.4s",
+                 "xtn2 v19.8h, v10.4s", "shrn v20.4h, v10.4s, #4",
+                 "rshrn v21.4h, v10.4s, #4", "shrn2 v22.8h, v10.4s, #4"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_widen")
+    for line in ["saddl v2.4s, v0.4h, v1.4h", "uaddl v3.4s, v0.4h, v1.4h",
+                 "saddl2 v4.4s, v0.8h, v1.8h", "saddw v5.4s, v6.4s, v1.4h",
+                 "ssubl v7.4s, v0.4h, v1.4h", "smull v8.4s, v0.4h, v1.4h",
+                 "umull v9.4s, v0.4h, v1.4h", "smlal v10.4s, v0.4h, v1.4h",
+                 "sabdl v11.4s, v0.4h, v1.4h",
+                 "fcsel d22, d20, d21, eq", "fcsel d23, d20, d21, ne",
+                 "fccmp d20, d21, #0xf, eq"]:
+        assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -1265,7 +1455,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 27 functions" in r.stdout, r.stdout
+    assert "Recompiled 29 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"

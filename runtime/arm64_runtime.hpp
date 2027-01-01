@@ -1329,6 +1329,196 @@ inline void vec_lane_ldst(Context* c, unsigned rt, uint64_t addr, unsigned bits,
     }
 }
 
+inline uint64_t fp_minmax_scalar(uint64_t a, uint64_t b, unsigned bits, int op) {
+    bool is_max = (op == 0 || op == 1);
+    bool number = (op == 1 || op == 3);
+    if (bits == 32) {
+        float x = fp_f32(a), y = fp_f32(b);
+        bool an = std::isnan(x), bn = std::isnan(y);
+        if (an || bn) {
+            if (number) {
+                if (!an) return fp_f32b(x);
+                if (!bn) return fp_f32b(y);
+            }
+            return 0x7FC00000ULL;
+        }
+        if (x == 0.0f && y == 0.0f) {
+            bool neg = is_max ? (std::signbit(x) && std::signbit(y))
+                              : (std::signbit(x) || std::signbit(y));
+            return neg ? 0x80000000ULL : 0ULL;
+        }
+        bool px = is_max ? (x > y) : (x < y);
+        return px ? fp_f32b(x) : fp_f32b(y);
+    }
+    double x = fp_f64(a), y = fp_f64(b);
+    bool an = std::isnan(x), bn = std::isnan(y);
+    if (an || bn) {
+        if (number) {
+            if (!an) return fp_f64b(x);
+            if (!bn) return fp_f64b(y);
+        }
+        return 0x7FF8000000000000ULL;
+    }
+    if (x == 0.0 && y == 0.0) {
+        bool neg = is_max ? (std::signbit(x) && std::signbit(y))
+                          : (std::signbit(x) || std::signbit(y));
+        return neg ? 0x8000000000000000ULL : 0ULL;
+    }
+    bool px = is_max ? (x > y) : (x < y);
+    return px ? fp_f64b(x) : fp_f64b(y);
+}
+inline void vec_fp_minmax(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                          unsigned bits, bool q, int op) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t val = fp_minmax_scalar(vec_pair_lane(c->v[rn], c->vhi[rn], bits, e),
+                                        vec_pair_lane(c->v[rm], c->vhi[rm], bits, e), bits, op);
+        val &= vec_elem_mask(bits);
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= val << shift; else hi |= val << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_fp_cvt_int(Context* c, unsigned rd, unsigned rn,
+                           unsigned bits, bool q, bool is_unsigned) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t raw = vec_pair_lane(c->v[rn], c->vhi[rn], bits, e);
+        uint64_t val;
+        if (bits == 32) {
+            float f = is_unsigned ? (float)(uint32_t)raw : (float)(int32_t)(uint32_t)raw;
+            val = fp_f32b(f);
+        } else {
+            double d = is_unsigned ? (double)raw : (double)(int64_t)raw;
+            val = fp_f64b(d);
+        }
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= val << shift; else hi |= val << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline uint64_t fp_rint_scalar(uint64_t a, unsigned bits, int op) {
+    if (bits == 32) {
+        float x = fp_f32(a);
+        switch (op) {
+            case 0: return fp_f32b(std::nearbyint(x));
+            case 1: return fp_f32b(std::ceil(x));
+            case 2: return fp_f32b(std::floor(x));
+            case 3: return fp_f32b(std::trunc(x));
+            case 4: return fp_f32b(std::round(x));
+            default: return fp_f32b(std::nearbyint(x));
+        }
+    }
+    double x = fp_f64(a);
+    switch (op) {
+        case 0: return fp_f64b(std::nearbyint(x));
+        case 1: return fp_f64b(std::ceil(x));
+        case 2: return fp_f64b(std::floor(x));
+        case 3: return fp_f64b(std::trunc(x));
+        case 4: return fp_f64b(std::round(x));
+        default: return fp_f64b(std::nearbyint(x));
+    }
+}
+inline void vec_fp_rint(Context* c, unsigned rd, unsigned rn,
+                        unsigned bits, bool q, int op) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t val = fp_rint_scalar(vec_pair_lane(c->v[rn], c->vhi[rn], bits, e), bits, op);
+        val &= vec_elem_mask(bits);
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= val << shift; else hi |= val << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_xtn(Context* c, unsigned rd, unsigned rn, unsigned narrow_bits, bool q) {
+    unsigned wide_bits = narrow_bits * 2;
+    unsigned elements = 64 / narrow_bits;
+    uint64_t nmask = vec_elem_mask(narrow_bits);
+    uint64_t packed = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t val = vec_pair_lane(c->v[rn], c->vhi[rn], wide_bits, e) & nmask;
+        packed |= val << (e * narrow_bits);
+    }
+    if (q) {
+        c->vhi[rd] = packed;
+    } else {
+        c->v[rd] = packed;
+        c->vhi[rd] = 0;
+    }
+}
+inline void vec_shrn(Context* c, unsigned rd, unsigned rn, unsigned narrow_bits,
+                     bool q, unsigned shift, bool round) {
+    unsigned wide_bits = narrow_bits * 2;
+    unsigned elements = 64 / narrow_bits;
+    uint64_t nmask = vec_elem_mask(narrow_bits);
+    uint64_t packed = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t val = vec_pair_lane(c->v[rn], c->vhi[rn], wide_bits, e);
+        uint64_t r = val >> shift;
+        if (round) {
+            uint64_t rem_mask = (1ULL << shift) - 1;
+            if ((val & rem_mask) >= (1ULL << (shift - 1))) ++r;
+        }
+        packed |= (r & nmask) << (e * narrow_bits);
+    }
+    if (q) {
+        c->vhi[rd] = packed;
+    } else {
+        c->v[rd] = packed;
+        c->vhi[rd] = 0;
+    }
+}
+inline void vec_widen3(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                       unsigned narrow_bits, bool q, bool is_signed, int op) {
+    unsigned wide_bits = narrow_bits * 2;
+    unsigned elements = 64 / narrow_bits;
+    uint64_t nmask = vec_elem_mask(narrow_bits);
+    uint64_t wmask = vec_elem_mask(wide_bits);
+    auto narrow_at = [&](unsigned reg, unsigned idx) -> uint64_t {
+        uint64_t half = q ? c->vhi[reg] : c->v[reg];
+        return (half >> (idx * narrow_bits)) & nmask;
+    };
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t sn = narrow_at(rn, e), sm = narrow_at(rm, e);
+        uint64_t old = vec_pair_lane(c->v[rd], c->vhi[rd], wide_bits, e);
+        int64_t a_s = vec_sext(sn, narrow_bits), b_s = vec_sext(sm, narrow_bits);
+        uint64_t res = 0;
+        switch (op) {
+            case 0: res = is_signed ? (uint64_t)(a_s + b_s) : (sn + sm); break;
+            case 1: res = is_signed ? (uint64_t)(a_s - b_s) : (sn - sm); break;
+            case 2: {
+                uint64_t w = vec_pair_lane(c->v[rn], c->vhi[rn], wide_bits, e);
+                res = is_signed ? (uint64_t)(vec_sext(w, wide_bits) + b_s) : (w + sm);
+                break;
+            }
+            case 3: {
+                uint64_t w = vec_pair_lane(c->v[rn], c->vhi[rn], wide_bits, e);
+                res = is_signed ? (uint64_t)(vec_sext(w, wide_bits) - b_s) : (w - sm);
+                break;
+            }
+            case 4: res = is_signed ? (uint64_t)(a_s * b_s) : (sn * sm); break;
+            case 5: res = is_signed ? (uint64_t)(a_s >= b_s ? a_s - b_s : b_s - a_s)
+                                    : (sn >= sm ? sn - sm : sm - sn); break;
+            case 6: res = old + (is_signed ? (uint64_t)(a_s >= b_s ? a_s - b_s : b_s - a_s)
+                                           : (sn >= sm ? sn - sm : sm - sn)); break;
+            case 7: res = old + (is_signed ? (uint64_t)(a_s * b_s) : (sn * sm)); break;
+            default: res = old - (is_signed ? (uint64_t)(a_s * b_s) : (sn * sm)); break;
+        }
+        res &= wmask;
+        unsigned shift = e * wide_bits;
+        if (shift < 64) lo |= res << shift; else hi |= res << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+
 inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }
 inline uint64_t trunc_sf(uint64_t v, int sf) { return sf ? v : (v & 0xFFFFFFFFULL); }
 inline int64_t sext_sf(uint64_t v, int sf) {
