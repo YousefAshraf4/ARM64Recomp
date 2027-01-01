@@ -38,9 +38,14 @@ class Analysis:
         return [self.functions[k] for k in sorted(self.functions)]
 
     def function_at(self, addr: int) -> Function | None:
-        for fn in self.functions.values():
-            if fn.lo <= addr < fn.hi:
-                return fn
+        import bisect
+        starts = sorted(self.functions)
+        idx = bisect.bisect_right(starts, addr) - 1
+        if idx < 0:
+            return None
+        fn = self.functions[starts[idx]]
+        if fn.lo <= addr < fn.hi:
+            return fn
         return None
 
     def find_function(self, spec: str) -> Function | None:
