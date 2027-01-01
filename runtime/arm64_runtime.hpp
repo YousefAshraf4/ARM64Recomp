@@ -516,10 +516,16 @@ inline bool default_import(Context& c, const char* name) {
     auto eq = [&](const char* s) { return std::strcmp(name, s) == 0; };
     auto read_str = [&](uint64_t addr, size_t maxlen) {
         std::string s;
-        for (size_t i = 0; i < maxlen; ++i) {
-            uint8_t ch = c.read8(addr + i);
-            if (!ch) break;
-            s.push_back((char)ch);
+        s.reserve(maxlen);
+        size_t i = 0;
+        while (i < maxlen) {
+            uint64_t w = c.read(addr + i, 8);
+            for (unsigned k = 0; k < 8 && i + k < maxlen; ++k) {
+                uint8_t ch = (uint8_t)(w >> (8 * k));
+                if (!ch) return s;
+                s.push_back((char)ch);
+            }
+            i += 8;
         }
         return s;
     };
