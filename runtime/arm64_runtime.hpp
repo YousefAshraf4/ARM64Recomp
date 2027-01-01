@@ -43,7 +43,7 @@ struct Context {
     uint64_t virtual_count = 0; // virtual counter for CNTVCT/CNTPCT
 
     // Small direct-mapped page cache for fast memory access.
-    static constexpr unsigned PAGE_CACHE_SLOTS = 16;
+    static constexpr unsigned PAGE_CACHE_SLOTS = 32;
     uint64_t page_cache_base[PAGE_CACHE_SLOTS];
     uint8_t* page_cache_ptr[PAGE_CACHE_SLOTS];
 
@@ -69,7 +69,7 @@ struct Context {
             page_cache_base[i] = ~0ULL;
             page_cache_ptr[i] = nullptr;
         }
-        pages.reserve(64);
+        pages.reserve(256);
     }
     void call_import(uint64_t at, const char* name);
 
