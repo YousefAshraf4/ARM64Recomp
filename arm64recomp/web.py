@@ -188,9 +188,29 @@ def _elf_libinfo(path: Path, opts: dict) -> str:
     return "\n".join(out)
 
 
-def _elf_functions(path: Path) -> str:
+import threading as _threading
+
+_elf_analysis_cache: dict[str, tuple[float, object]] = {}
+_elf_analysis_lock = _threading.Lock()
+
+def _elf_analyze(path: Path):
+    key = str(path.resolve())
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    with _elf_analysis_lock:
+        cached = _elf_analysis_cache.get(key)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
     elf = Elf64.from_file(str(path))
     an = analyze(elf)
+    with _elf_analysis_lock:
+        _elf_analysis_cache[key] = (mtime, an)
+    return an
+
+def _elf_functions(path: Path) -> str:
+    an = _elf_analyze(path)
     out = [f"{len(an.functions)} functions discovered"]
     for fn in an.sorted_functions():
         unsup = len(fn.unsupported())
@@ -200,13 +220,12 @@ def _elf_functions(path: Path) -> str:
 
 
 def _elf_disasm(path: Path, opts: dict) -> str:
-    elf = Elf64.from_file(str(path))
     out: list[str] = []
     func = opts.get("func")
     start = opts.get("start")
     count = opts.get("count")
     if func:
-        an = analyze(elf)
+        an = _elf_analyze(path)
         fn = an.find_function(str(func))
         if fn is None:
             raise ValueError(f"Function '{func}' not found. Try the Functions action first.")
@@ -230,8 +249,8 @@ def _elf_disasm(path: Path, opts: dict) -> str:
 
 def _elf_recompile(path: Path, opts: dict, source_name: str | None = None) -> tuple[str, list[dict]]:
     stem = Path(source_name or path.name).stem or "recompiled"
+    an = _elf_analyze(path)
     elf = Elf64.from_file(str(path))
-    an = analyze(elf)
     if not an.functions:
         raise ValueError("No functions found in this ELF.")
     no_image = bool(opts.get("no_image"))
