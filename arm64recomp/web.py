@@ -31,8 +31,28 @@ MAX_UPLOAD = 512 * 1024 * 1024  # 512 MiB
 
 
 # --------------------------------------------------------------------- text ops
-def _apk_info(path: Path) -> str:
+_apk_cache: dict[str, tuple[float, Apk]] = {}
+_apk_cache_lock = threading.Lock()
+
+
+def _apk_cached(path: Path) -> Apk:
+    key = str(path.resolve())
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    with _apk_cache_lock:
+        cached = _apk_cache.get(key)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
     apk = Apk(str(path))
+    with _apk_cache_lock:
+        _apk_cache[key] = (mtime, apk)
+    return apk
+
+
+def _apk_info(path: Path) -> str:
+    apk = _apk_cached(path)
     s = apk.summary()
     out: list[str] = []
 
@@ -75,11 +95,11 @@ def _apk_info(path: Path) -> str:
 
 
 def _apk_manifest(path: Path) -> str:
-    return Apk(str(path)).manifest_xml()
+    return _apk_cached(path).manifest_xml()
 
 
 def _apk_libs(path: Path) -> str:
-    apk = Apk(str(path))
+    apk = _apk_cached(path)
     libs = apk.native_libs()
     if not libs:
         return "This APK has no native libraries."
@@ -92,7 +112,7 @@ def _apk_libs(path: Path) -> str:
 
 
 def _apk_dex(path: Path, opts: dict) -> str:
-    apk = Apk(str(path))
+    apk = _apk_cached(path)
     names = apk.dex_names()
     if not names:
         return "This APK has no DEX files."
