@@ -14,6 +14,18 @@ FP2_OP = {"fmul": 0, "fdiv": 1, "fadd": 2, "fsub": 3, "fmax": 4, "fmin": 5,
 FP1_OP = {"fmov": 0, "fabs": 1, "fneg": 2, "fsqrt": 3, "frintn": 8, "frintp": 9,
          "frintm": 10, "frintz": 11, "frinta": 12}
 FP3_OP = {"fmadd": 0, "fmsub": 1, "fnmadd": 2, "fnmsub": 3}
+VEC_LOGIC_OP = {"and": 0, "bic": 1, "orr": 2, "orn": 3, "eor": 4, "bsl": 5, "bit": 6, "bif": 7}
+VEC_MUL_OP = {"mul": 0, "mla": 1, "mls": 2}
+VEC_CMP_OP = {"cmeq": 0, "cmtst": 1, "cmgt": 2, "cmge": 3, "cmhi": 4, "cmhs": 5}
+VEC_MINMAX_OP = {"smax": 0, "smin": 1, "umax": 2, "umin": 3}
+VEC_MISC_OP = {"not": 0, "cnt": 1, "rev64": 2, "rev32": 3, "rev16": 4, "cls": 5,
+               "clz": 6, "abs": 7, "neg": 8, "cmeq_zero": 9, "cmgt_zero": 10,
+               "cmge_zero": 11, "cmle_zero": 12, "cmlt_zero": 13}
+VEC_IMM_OP = {"movi": 0, "mvni": 1, "orr_imm": 2, "bic_imm": 3}
+ATOMIC_RMW_OP = {"ldadd": 0, "ldclr": 1, "ldeor": 2, "ldset": 3, "ldsmax": 4,
+                 "ldsmin": 5, "ldumax": 6, "ldumin": 7, "swp": 8}
+SYSREG_READ = {0: "c->flags", 1: "c->fpcr", 2: "c->fpsr", 3: "c->tpidr", 4: "c->tpidrro",
+               5: "1000000000ULL", 8: "0x84448004ULL", 9: "4ULL"}
 
 
 def hx(v: int) -> str:
@@ -245,10 +257,10 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         else:
             out.append(f"uint64_t b = {rg(ins.rm)};")
         out.append(f"a64::ccmp_op(c, a, b, {ins.cond}, {ins.imm}, {ins.sf}, "
-                   f"{'true' if ins.name == 'ccmp' else 'false'}, {ins.option == 1});")
+                   f"{'true' if ins.name == 'ccmp' else 'false'}, "
+                   f"{'true' if ins.option == 1 else 'false'});")
         go(next_pc)
         return
-
     if k in CSEL_OP:
         out.append(f"uint64_t r = a64::csel_op(c, {CSEL_OP[k]}, {rg(ins.rn)}, {rg(ins.rm)}, {ins.cond}, {ins.sf});")
         out.append(rs(ins.rd, "r"))
@@ -391,6 +403,102 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         q = "true" if ins.option else "false"
         sub = "true" if ins.name == "sub" else "false"
         out.append(f"a64::vec_binop(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {sub}, {q});")
+        go(next_pc)
+        return
+    if k == "vec_logic":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_logic(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {VEC_LOGIC_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_mul":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_mulop(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_MUL_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_cmp":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_cmp(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_CMP_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_minmax":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_minmax(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_MINMAX_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_misc":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_misc(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_MISC_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_movi":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_movi(c, {ins.rd}, {hx(ins.imm)}, {ins.size}, {q}, {VEC_IMM_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_copy":
+        q = "true" if ins.option else "false"
+        if ins.name == "dup_elem":
+            out.append(f"a64::vec_dup_lane(c, {ins.rd}, {ins.rn}, {ins.size}, {ins.imm}, {q});")
+        elif ins.name == "ins":
+            out.append(f"a64::vec_ins_gpr(c, {ins.rd}, {rg(ins.rn)}, {ins.size}, {ins.imm});")
+        else:
+            out.append(f"uint64_t r = a64::vec_get_lane(c, {ins.rn}, {ins.size}, {ins.imm});")
+            out.append(rs(ins.rd, f"a64::trunc_sf(r, {ins.sf})"))
+        go(next_pc)
+        return
+    if k == "vec_shift_imm":
+        q = "true" if ins.option else "false"
+        left = "true" if ins.name == "shl" else "false"
+        arith = "true" if ins.name == "sshr" else "false"
+        out.append(f"a64::vec_shift_imm(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {left}, {arith}, {ins.imm});")
+        go(next_pc)
+        return
+
+    # ---- LSE atomics and system registers ----------------------------------
+    if k == "cas":
+        out.append(f"uint64_t old = a64::atomic_cas(c, {rg(ins.rn, True)}, {rg(ins.rm)}, {rg(ins.rd)}, {ins.size});")
+        out.append(rs(ins.rm, f"a64::trunc_sf(old, {ins.sf})"))
+        go(next_pc)
+        return
+    if k == "atomic_rmw":
+        if ins.name.endswith("al"):
+            base = ins.name[:-2]
+        elif ins.name[:-1] in ATOMIC_RMW_OP:
+            base = ins.name[:-1]
+        else:
+            base = ins.name
+        op = ATOMIC_RMW_OP[base]
+        if ins.rd == 31:
+            out.append(f"(void)a64::atomic_op(c, {rg(ins.rn, True)}, {rg(ins.rm)}, {ins.size}, {op});")
+        else:
+            out.append(f"uint64_t old = a64::atomic_op(c, {rg(ins.rn, True)}, {rg(ins.rm)}, {ins.size}, {op});")
+            out.append(rs(ins.rd, f"a64::trunc_sf(old, {ins.sf})"))
+        go(next_pc)
+        return
+    if k == "ldapr":
+        out.append(f"uint64_t v = c->read({rg(ins.rn, True)}, {ins.size});")
+        out.append(rs(ins.rd, f"a64::trunc_sf(v, {ins.sf})"))
+        go(next_pc)
+        return
+    if k == "mrs_sys":
+        code = ins.option
+        if code in (6, 7):
+            out.append("c->virtual_count += 1000;")
+            out.append(rs(ins.rd, "c->virtual_count"))
+        else:
+            out.append(rs(ins.rd, SYSREG_READ.get(code, "0ULL")))
+        go(next_pc)
+        return
+    if k == "msr_sys":
+        code = ins.option
+        if code == 0:
+            out.append(f"c->flags = (uint32_t)({rg(ins.rd)} & 0xF0000000ULL);")
+        elif code == 1:
+            out.append(f"c->fpcr = {rg(ins.rd)};")
+        elif code == 2:
+            out.append(f"c->fpsr = {rg(ins.rd)};")
+        elif code == 3:
+            out.append(f"c->tpidr = {rg(ins.rd)};")
         go(next_pc)
         return
 

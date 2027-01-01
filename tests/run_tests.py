@@ -351,6 +351,51 @@ def build_libso() -> bytes:
     put(0x118C, 0x0EA18406)              # add v6.2s, v0.2s, v1.2s
     put(0x1190, 0xFD001846)              # str d6, [x2, #0x30]
     put(0x1194, RET)
+    # ccmp_test at 0x11A0: cmp + ccmp register + cset + ccmp immediate + cset
+    put(0x11A0, 0x6B01001F)              # cmp w0, w1
+    put(0x11A4, 0x7A420004)              # ccmp w0, w2, #4, eq
+    put(0x11A8, 0x1A9F17E3)              # cset w3, eq
+    put(0x11AC, 0x7A450800)              # ccmp w0, #5, #0, eq
+    put(0x11B0, 0x1A9F17E4)              # cset w4, eq
+    put(0x11B4, RET)
+    # atomics_lse at 0x11C0: ldaddal, swp, cas, ldapr, failing cas
+    put(0x11C0, 0xB8E10040)              # ldaddal w1, w0, [x2]
+    put(0x11C4, 0xB8218040)              # swp w1, w0, [x2]
+    put(0x11C8, 0x88A17C40)              # cas w1, w0, [x2]
+    put(0x11CC, 0xF8BFC043)              # ldapr x3, [x2]
+    put(0x11D0, 0x88A47C45)              # cas w4, w5, [x2]
+    put(0x11D4, RET)
+    # vec_ext at 0x11E0: logical, multiply-add, compare, min/max, neg, cnt
+    put(0x11E0, 0x4E040C00)              # dup v0.4s, w0
+    put(0x11E4, 0x4F000461)              # movi v1.4s, #3
+    put(0x11E8, 0x4E211C02)              # and v2.16b, v0.16b, v1.16b
+    put(0x11EC, 0x4EA19402)              # mla v2.4s, v0.4s, v1.4s
+    put(0x11F0, 0x4EA03443)              # cmgt v3.4s, v2.4s, v0.4s
+    put(0x11F4, 0x4EA06444)              # smax v4.4s, v2.4s, v0.4s
+    put(0x11F8, 0x6EA0B885)              # neg v5.4s, v4.4s
+    put(0x11FC, 0x4E2058A6)              # cnt v6.16b, v5.16b
+    put(0x1200, 0x3D800026)              # str q6, [x1]
+    put(0x1204, RET)
+    # vec_shift at 0x1220: shl, sshr, umov, ins, dup element, ushr
+    put(0x1220, 0x4E040C00)              # dup v0.4s, w0
+    put(0x1224, 0x4F245401)              # shl v1.4s, v0.4s, #4
+    put(0x1228, 0x4F3E0422)              # sshr v2.4s, v1.4s, #2
+    put(0x122C, 0x0E0C3C43)              # umov w3, v2.s[1]
+    put(0x1230, 0x4E0C1C82)              # ins v2.s[1], w4
+    put(0x1234, 0x0E0C3C45)              # umov w5, v2.s[1]
+    put(0x1238, 0x4E0C0443)              # dup v3.4s, v2.s[1]
+    put(0x123C, 0x0E143C66)              # umov w6, v3.s[2]
+    put(0x1240, 0x6F3F0427)              # ushr v7.4s, v1.4s, #1
+    put(0x1244, 0x0E043CE7)              # umov w7, v7.s[0]
+    put(0x1248, RET)
+    # sysreg_test at 0x1260: cntfrq, cntvct, nzcv write/read, ctr_el0
+    put(0x1260, 0xD53BE000)              # mrs x0, cntfrq_el0
+    put(0x1264, 0xD53BE041)              # mrs x1, cntvct_el0
+    put(0x1268, 0xD53BE042)              # mrs x2, cntvct_el0
+    put(0x126C, 0xD51B4203)              # msr nzcv, x3
+    put(0x1270, 0xD53B4204)              # mrs x4, nzcv
+    put(0x1274, 0xD53B0025)              # mrs x5, ctr_el0
+    put(0x1278, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -388,6 +433,11 @@ def build_libso() -> bytes:
     i_data = dstr("data_sym")
     i_prfm = dstr("prefetch")
     i_vec = dstr("vec_test")
+    i_ccmp = dstr("ccmp_test")
+    i_lse = dstr("atomics_lse")
+    i_vext = dstr("vec_ext")
+    i_vshift = dstr("vec_shift")
+    i_sysreg = dstr("sysreg_test")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -411,6 +461,11 @@ def build_libso() -> bytes:
     dynsym += sym(i_data, 0x11, 1, 0x1200, 8)  # index 15: data symbol
     dynsym += sym(i_prfm, 0x12, 1, 0x1160, 8)
     dynsym += sym(i_vec, 0x12, 1, 0x1170, 0x28)
+    dynsym += sym(i_ccmp, 0x12, 1, 0x11A0, 0x18)
+    dynsym += sym(i_lse, 0x12, 1, 0x11C0, 0x18)
+    dynsym += sym(i_vext, 0x12, 1, 0x11E0, 0x28)
+    dynsym += sym(i_vshift, 0x12, 1, 0x1220, 0x2C)
+    dynsym += sym(i_sysreg, 0x12, 1, 0x1260, 0x1C)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -728,6 +783,76 @@ int main() {
         CHECK(c.read(0x20030, 8) == 0x0000000B0000000BULL);
     }
     {
+        // ccmp register/immediate, cset and nzcv path
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 5; c.x[1] = 6; c.x[2] = 7;
+        arm64recomp::call_function(&c, 0x11A0);
+        CHECK((uint32_t)c.x[3] == 1u && (uint32_t)c.x[4] == 1u);
+        c.x[0] = 5; c.x[1] = 5; c.x[2] = 7;
+        arm64recomp::call_function(&c, 0x11A0);
+        CHECK((uint32_t)c.x[3] == 0u && (uint32_t)c.x[4] == 0u);
+        c.x[0] = 5; c.x[1] = 5; c.x[2] = 5;
+        arm64recomp::call_function(&c, 0x11A0);
+        CHECK((uint32_t)c.x[3] == 1u && (uint32_t)c.x[4] == 1u);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // LSE atomics: ldaddal, swp, cas (success and failure), ldapr
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.write(0x22000, 0x20, 4);
+        c.x[0] = 0; c.x[1] = 5; c.x[2] = 0x22000; c.x[4] = 0x99; c.x[5] = 0x77;
+        arm64recomp::call_function(&c, 0x11C0);
+        CHECK((uint32_t)c.x[0] == 0x25u);
+        CHECK((uint32_t)c.x[1] == 5u);
+        CHECK(c.x[3] == 0x25ULL);
+        CHECK((uint32_t)c.x[4] == 0x25u);
+        CHECK((uint32_t)c.x[5] == 0x77u);
+        CHECK((uint32_t)c.read(0x22000, 4) == 0x25u);
+        CHECK(c.unsupported == 0);
+    }
+    {
+        // NEON logical, mla, cmgt, smax, neg, cnt
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 7; c.x[1] = 0x21000;
+        arm64recomp::call_function(&c, 0x11E0);
+        CHECK(c.unsupported == 0);
+        CHECK(c.v[2] == 0x0000001800000018ULL && c.vhi[2] == 0x0000001800000018ULL);
+        CHECK(c.v[3] == 0xFFFFFFFFFFFFFFFFULL && c.vhi[3] == 0xFFFFFFFFFFFFFFFFULL);
+        CHECK(c.v[4] == 0x0000001800000018ULL);
+        CHECK(c.v[5] == 0xFFFFFFE8FFFFFFE8ULL);
+        CHECK(c.v[6] == 0x0808080408080804ULL && c.vhi[6] == 0x0808080408080804ULL);
+        CHECK(c.read(0x21000, 8) == 0x0808080408080804ULL);
+    }
+    {
+        // NEON shifts, umov, ins and duplicate element
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 3; c.x[4] = 0x12345678;
+        arm64recomp::call_function(&c, 0x1220);
+        CHECK(c.unsupported == 0);
+        CHECK(c.v[1] == 0x0000003000000030ULL && c.vhi[1] == 0x0000003000000030ULL);
+        CHECK((uint32_t)c.x[3] == 12u);
+        CHECK((uint32_t)c.x[5] == 0x12345678u);
+        CHECK((uint32_t)c.x[6] == 0x12345678u);
+        CHECK((uint32_t)c.x[7] == 24u);
+    }
+    {
+        // system registers: cntfrq, cntvct, nzcv, ctr_el0
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[3] = 0xA0000000ULL;
+        arm64recomp::call_function(&c, 0x1260);
+        CHECK(c.unsupported == 0);
+        CHECK(c.x[0] == 1000000000ULL);
+        CHECK(c.x[1] < c.x[2]);
+        CHECK(c.flags == 0xA0000000u);
+        CHECK(c.x[4] == 0xA0000000ULL);
+        CHECK(c.x[5] == 0x84448004ULL);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -863,6 +988,25 @@ def main() -> int:
     assert "dup v0.4s, w0" in r.stdout, r.stdout
     assert "add v0.4s, v0.4s, v1.4s" in r.stdout, r.stdout
     assert "stp q3, q3, [x2, #0x10]" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_ext")
+    for line in ["movi v1.4s, #0x3", "and v2.16b, v0.16b, v1.16b",
+                 "mla v2.4s, v0.4s, v1.4s", "cmgt v3.4s, v2.4s, v0.4s",
+                 "smax v4.4s, v2.4s, v0.4s", "neg v5.4s, v4.4s", "cnt v6.16b, v5.16b"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_shift")
+    for line in ["shl v1.4s, v0.4s, #4", "sshr v2.4s, v1.4s, #2", "umov w3, v2.s[1]",
+                 "ins v2.s[1], w4", "dup v3.4s, v2.s[1]", "ushr v7.4s, v1.4s, #1"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "ccmp_test")
+    assert "ccmp w0, w2, #0x4, eq" in r.stdout, r.stdout
+    assert "ccmp w0, #0x5, #0x0, eq" in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "atomics_lse")
+    for line in ["ldaddal w1, w0, [x2]", "swp w1, w0, [x2]", "cas w1, w0, [x2]", "ldapr x3, [x2]"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "sysreg_test")
+    for line in ["mrs x0, cntfrq_el0", "mrs x1, cntvct_el0", "msr nzcv, x3", "mrs x4, nzcv",
+                 "mrs x5, ctr_el0"]:
+        assert line in r.stdout, r.stdout
     r = cli("strings", str(so_path), "--grep", "libdemo")
     assert "libdemo.so" in r.stdout and "0x" in r.stdout, r.stdout
     print("PASS disasm + strings")
@@ -872,7 +1016,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 16 functions" in r.stdout, r.stdout
+    assert "Recompiled 21 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"

@@ -15,6 +15,12 @@
 
 namespace a64 {
 
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+constexpr bool kLittleEndian = false;
+#else
+constexpr bool kLittleEndian = true;
+#endif
+
 constexpr uint32_t FLAG_N = 1u << 31;
 constexpr uint32_t FLAG_Z = 1u << 30;
 constexpr uint32_t FLAG_C = 1u << 29;
@@ -30,6 +36,10 @@ struct Context {
     bool halted = false;
     int exit_code = 0;
     uint64_t tpidr = 0; // TPIDR_EL0 thread pointer
+    uint64_t tpidrro = 0; // TPIDRRO_EL0 (read-only zero)
+    uint64_t fpcr = 0;
+    uint64_t fpsr = 0;
+    uint64_t virtual_count = 0; // virtual counter for CNTVCT/CNTPCT
 
     // One-entry page cache for fast memory access.
     uint64_t page_cache_base = ~0ULL;
@@ -78,6 +88,11 @@ struct Context {
         unsigned off = (unsigned)(a & 0xFFF);
         if (off + bytes <= 4096) {
             const uint8_t* p = page(a) + off;
+            if (kLittleEndian && bytes <= 8) {
+                uint64_t v = 0;
+                std::memcpy(&v, p, bytes);
+                return v;
+            }
             uint64_t v = 0;
             for (unsigned i = 0; i < bytes; ++i) v |= (uint64_t)p[i] << (8 * i);
             return v;
@@ -90,6 +105,10 @@ struct Context {
         unsigned off = (unsigned)(a & 0xFFF);
         if (off + bytes <= 4096) {
             uint8_t* p = page(a) + off;
+            if (kLittleEndian && bytes <= 8) {
+                std::memcpy(p, &v, bytes);
+                return;
+            }
             for (unsigned i = 0; i < bytes; ++i) p[i] = (uint8_t)(v >> (8 * i));
             return;
         }
@@ -171,6 +190,263 @@ inline void vec_binop(Context* c, unsigned rd, unsigned rn, unsigned rm,
     uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm]) : 0;
     c->v[rd] = lo;
     c->vhi[rd] = hi;
+}
+inline uint64_t vec_elem_mask(unsigned bits) {
+    return bits >= 64 ? ~0ULL : ((1ULL << bits) - 1);
+}
+inline int64_t vec_sext(uint64_t x, unsigned bits) {
+    if (bits >= 64) return (int64_t)x;
+    uint64_t m = 1ULL << (bits - 1);
+    return (int64_t)((x ^ m) - m);
+}
+inline uint64_t vec_lane(uint64_t lo, uint64_t hi, unsigned bits, unsigned index) {
+    unsigned shift = index * bits;
+    uint64_t mask = vec_elem_mask(bits);
+    if (shift < 64) return (lo >> shift) & mask;
+    return (hi >> (shift - 64)) & mask;
+}
+inline void vec_dup_lane(Context* c, unsigned rd, unsigned rn, unsigned bits, unsigned index, bool q) {
+    uint64_t e = vec_lane(c->v[rn], c->vhi[rn], bits, index);
+    vec_dup(c, rd, e, bits, q);
+}
+inline void vec_ins_gpr(Context* c, unsigned rd, uint64_t val, unsigned bits, unsigned index) {
+    unsigned shift = index * bits;
+    uint64_t mask = vec_elem_mask(bits);
+    if (shift >= 64) {
+        unsigned sh = shift - 64;
+        c->vhi[rd] = (c->vhi[rd] & ~(mask << sh)) | ((val & mask) << sh);
+    } else {
+        c->v[rd] = (c->v[rd] & ~(mask << shift)) | ((val & mask) << shift);
+    }
+}
+inline uint64_t vec_get_lane(Context* c, unsigned rn, unsigned bits, unsigned index) {
+    return vec_lane(c->v[rn], c->vhi[rn], bits, index);
+}
+inline void vec_logic(Context* c, unsigned rd, unsigned rn, unsigned rm, bool q, int op) {
+    auto one = [&](uint64_t a, uint64_t b, uint64_t d) -> uint64_t {
+        switch (op) {
+            case 0: return a & b;
+            case 1: return a & ~b;
+            case 2: return a | b;
+            case 3: return a | ~b;
+            case 4: return a ^ b;
+            case 5: return a ^ ((a ^ b) & d);       // bsl
+            case 6: return d ^ ((a ^ d) & b);       // bit
+            default: return d ^ ((a ^ d) & ~b);     // bif
+        }
+    };
+    uint64_t dlo = c->v[rd], dhi = c->vhi[rd];
+    uint64_t lo = one(c->v[rn], c->v[rm], dlo);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm], dhi) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_mulop(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                      unsigned bits, bool q, int op) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t a, uint64_t b, uint64_t d) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t x = (a >> sh) & mask;
+            uint64_t y = (b >> sh) & mask;
+            uint64_t p = (x * y) & mask;
+            uint64_t acc = (d >> sh) & mask;
+            uint64_t r = (op == 0) ? p : ((op == 1) ? (acc + p) : (acc - p));
+            out |= (r & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t dlo = c->v[rd], dhi = c->vhi[rd];
+    uint64_t lo = one(c->v[rn], c->v[rm], dlo);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm], dhi) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_cmp(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                    unsigned bits, bool q, int op) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t a, uint64_t b) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t x = (a >> sh) & mask;
+            uint64_t y = (b >> sh) & mask;
+            bool res;
+            switch (op) {
+                case 0: res = (x == y); break;
+                case 1: res = ((x & y) != 0); break;
+                case 2: res = vec_sext(x, bits) > vec_sext(y, bits); break;
+                case 3: res = vec_sext(x, bits) >= vec_sext(y, bits); break;
+                case 4: res = x > y; break;
+                default: res = x >= y; break;
+            }
+            if (res) out |= mask << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn], c->v[rm]);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_minmax(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                       unsigned bits, bool q, int op) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t a, uint64_t b) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t x = (a >> sh) & mask;
+            uint64_t y = (b >> sh) & mask;
+            bool pickx;
+            switch (op) {
+                case 0: pickx = vec_sext(x, bits) >= vec_sext(y, bits); break;  // smax
+                case 1: pickx = vec_sext(x, bits) <= vec_sext(y, bits); break;  // smin
+                case 2: pickx = x >= y; break;                                   // umax
+                default: pickx = x <= y; break;                                  // umin
+            }
+            out |= ((pickx ? x : y) & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn], c->v[rm]);
+    uint64_t hi = q ? one(c->vhi[rn], c->vhi[rm]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline uint64_t vec_reverse_containers(uint64_t v, unsigned esize, unsigned csize) {
+    uint64_t out = 0;
+    uint64_t emask = vec_elem_mask(esize);
+    uint64_t cmask = vec_elem_mask(csize);
+    unsigned per = csize / esize;
+    for (unsigned c0 = 0; c0 < 64; c0 += csize) {
+        uint64_t cont = (v >> c0) & cmask;
+        uint64_t rev = 0;
+        for (unsigned i = 0; i < per; ++i)
+            rev = (rev << esize) | ((cont >> (i * esize)) & emask);
+        out |= (rev & cmask) << c0;
+    }
+    return out;
+}
+inline uint64_t vec_byte_popcount(uint64_t v) {
+    uint64_t out = 0;
+    for (unsigned sh = 0; sh < 64; sh += 8) {
+        unsigned c = 0;
+        unsigned b = (unsigned)((v >> sh) & 0xFF);
+        while (b) { c += b & 1u; b >>= 1; }
+        out |= (uint64_t)c << sh;
+    }
+    return out;
+}
+inline void vec_misc(Context* c, unsigned rd, unsigned rn, unsigned bits, bool q, int op) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t x) -> uint64_t {
+        switch (op) {
+            case 0: return ~x;
+            case 1: return vec_byte_popcount(x);
+            case 2: return vec_reverse_containers(x, bits, 64);
+            case 3: return vec_reverse_containers(x, bits, 32);
+            case 4: return vec_reverse_containers(x, 8, 16);
+            default: break;
+        }
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t e = (x >> sh) & mask;
+            uint64_t r = 0;
+            switch (op) {
+                case 5: { // cls: leading bits equal to sign, excluding the sign bit
+                    unsigned sign = (unsigned)((e >> (bits - 1)) & 1);
+                    uint64_t y = (sign ? ~e : e) & mask;
+                    unsigned z = 0;
+                    while (z < bits && ((y >> (bits - 1 - z)) & 1ULL) == 0) ++z;
+                    r = z > 0 ? z - 1 : 0;
+                    break;
+                }
+                case 6: { // clz
+                    unsigned z = 0;
+                    while (z < bits && ((e >> (bits - 1 - z)) & 1ULL) == 0) ++z;
+                    r = z;
+                    break;
+                }
+                case 7: { // abs
+                    int64_t s = vec_sext(e, bits);
+                    r = s < 0 ? ((0ULL - e) & mask) : e;
+                    break;
+                }
+                case 8: r = (0ULL - e) & mask; break; // neg
+                case 9: r = (e == 0) ? mask : 0; break; // cmeq #0
+                case 10: r = vec_sext(e, bits) > 0 ? mask : 0; break;  // cmgt #0
+                case 11: r = vec_sext(e, bits) >= 0 ? mask : 0; break; // cmge #0
+                case 12: r = vec_sext(e, bits) <= 0 ? mask : 0; break; // cmle #0
+                default: r = vec_sext(e, bits) < 0 ? mask : 0; break;  // cmlt #0
+            }
+            out |= (r & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn]);
+    uint64_t hi = q ? one(c->vhi[rn]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+inline void vec_movi(Context* c, unsigned rd, uint64_t elem, unsigned bits, bool q, int op) {
+    uint64_t lo = vec_repeat(elem, bits);
+    switch (op) {
+        case 0: c->v[rd] = lo; c->vhi[rd] = q ? lo : 0; break;
+        case 1: c->v[rd] = ~lo; c->vhi[rd] = q ? ~lo : 0; break;
+        case 2: c->v[rd] |= lo; if (q) c->vhi[rd] |= lo; break;
+        default: c->v[rd] &= ~lo; if (q) c->vhi[rd] &= ~lo; break;
+    }
+}
+inline void vec_shift_imm(Context* c, unsigned rd, unsigned rn, unsigned bits,
+                          bool q, bool is_left, bool arith, unsigned shift) {
+    uint64_t mask = vec_elem_mask(bits);
+    auto one = [&](uint64_t x) -> uint64_t {
+        uint64_t out = 0;
+        for (unsigned sh = 0; sh < 64; sh += bits) {
+            uint64_t e = (x >> sh) & mask;
+            uint64_t r;
+            if (is_left) r = (shift >= 64) ? 0 : ((e << shift) & mask);
+            else if (arith) r = (uint64_t)(vec_sext(e, bits) >> shift) & mask;
+            else r = e >> shift;
+            out |= (r & mask) << sh;
+        }
+        return out;
+    };
+    uint64_t lo = one(c->v[rn]);
+    uint64_t hi = q ? one(c->vhi[rn]) : 0;
+    c->v[rd] = lo;
+    c->vhi[rd] = hi;
+}
+
+// ---- LSE atomics ----------------------------------------------------------
+inline uint64_t atomic_cas(Context* c, uint64_t addr, uint64_t comparev,
+                           uint64_t newv, unsigned bytes) {
+    uint64_t old = c->read(addr, bytes);
+    uint64_t m = bytes >= 8 ? ~0ULL : ((1ULL << (bytes * 8)) - 1);
+    if ((old & m) == (comparev & m)) c->write(addr, newv, bytes);
+    return old & m;
+}
+inline uint64_t atomic_op(Context* c, uint64_t addr, uint64_t value,
+                          unsigned bytes, int op) {
+    uint64_t old = c->read(addr, bytes);
+    uint64_t m = bytes >= 8 ? ~0ULL : ((1ULL << (bytes * 8)) - 1);
+    uint64_t a = old & m, b = value & m, r = a;
+    auto sx = [&](uint64_t x) -> int64_t {
+        uint64_t s = 1ULL << (bytes * 8 - 1);
+        return (int64_t)((x ^ s) - s);
+    };
+    switch (op) {
+        case 0: r = a + b; break;                              // add
+        case 1: r = a & ~b; break;                             // clr
+        case 2: r = a ^ b; break;                              // eor
+        case 3: r = a | b; break;                              // set
+        case 4: r = sx(a) >= sx(b) ? a : b; break;             // smax
+        case 5: r = sx(a) <= sx(b) ? a : b; break;             // smin
+        case 6: r = a >= b ? a : b; break;                     // umax
+        case 7: r = a <= b ? a : b; break;                     // umin
+        default: r = b; break;                                 // swap
+    }
+    c->write(addr, r & m, bytes);
+    return a;
 }
 
 // Small built-in libc stubs for common imported functions. Return false when the

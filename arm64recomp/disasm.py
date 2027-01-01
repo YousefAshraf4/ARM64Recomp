@@ -16,6 +16,15 @@ def _fpr(n: int, ftype: int) -> str:
     return f"{'d' if ftype else 's'}{n}"
 
 
+def _vec_type(bits: int, q: int) -> str:
+    letter = {8: "b", 16: "h", 32: "s", 64: "d"}[bits]
+    return f"{(64 << q) // bits}{letter}"
+
+
+def _lane_type(bits: int) -> str:
+    return {8: "b", 16: "h", 32: "s", 64: "d"}[bits]
+
+
 def disasm(ins: Insn) -> str:
     k = ins.kind
     if k == "unsupported" or k == "nop" and ins.name == "fence":
@@ -121,10 +130,41 @@ def disasm(ins: Insn) -> str:
                32: "4s" if ins.option else "2s", 64: "2d"}[ins.size]
         return f"{ins.name} v{ins.rd}.{pre}, v{ins.rn}.{pre}, v{ins.rm}.{pre}"
 
-    if k == "mrs_tpidr":
-        return f"mrs {gpr(ins.rd, 1)}, tpidr_el0"
-    if k == "msr_tpidr":
-        return f"msr tpidr_el0, {gpr(ins.rd, 1)}"
+    if k == "vec_logic":
+        t = "16b" if ins.option else "8b"
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k in ("vec_mul", "vec_cmp", "vec_minmax"):
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k == "vec_misc":
+        t = _vec_type(ins.size, ins.option)
+        if ins.name.endswith("_zero"):
+            return f"{ins.name[:-5]} v{ins.rd}.{t}, v{ins.rn}.{t}, #0"
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}"
+    if k == "vec_movi":
+        t = _vec_type(ins.size, ins.option)
+        nm = {"orr_imm": "orr", "bic_imm": "bic"}.get(ins.name, ins.name)
+        return f"{nm} v{ins.rd}.{t}, #0x{ins.imm:x}"
+    if k == "vec_copy":
+        lt = _lane_type(ins.size)
+        if ins.name == "dup_elem":
+            return f"dup v{ins.rd}.{_vec_type(ins.size, ins.option)}, v{ins.rn}.{lt}[{ins.imm}]"
+        if ins.name == "ins":
+            return f"ins v{ins.rd}.{lt}[{ins.imm}], {gpr(ins.rn, 1 if ins.size == 64 else 0)}"
+        return f"umov {gpr(ins.rd, ins.sf)}, v{ins.rn}.{lt}[{ins.imm}]"
+    if k == "vec_shift_imm":
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, #{ins.imm}"
+    if k == "cas":
+        return f"{ins.name} {gpr(ins.rm, ins.sf)}, {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
+    if k == "atomic_rmw":
+        return f"{ins.name} {gpr(ins.rm, ins.sf)}, {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
+    if k == "ldapr":
+        return f"{ins.name} {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
+    if k == "mrs_sys":
+        return f"mrs {gpr(ins.rd, 1)}, {ins.name}"
+    if k == "msr_sys":
+        return f"msr {ins.name}, {gpr(ins.rd, 1)}"
     if k in ("ldxr", "ldaxr", "ldar"):
         return f"{k} {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
     if k in ("stxr", "stlxr"):

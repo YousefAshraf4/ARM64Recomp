@@ -8,6 +8,20 @@ COND_NAMES = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", 
 SHIFT_NAMES = ["lsl", "lsr", "asr", "ror"]
 EXTEND_NAMES = ["uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"]
 
+# Supported system registers: (op0, op1, CRn, CRm, op2) -> (name, code)
+SYSREG_DECODE = {
+    (3, 3, 4, 2, 0): ("nzcv", 0),
+    (3, 3, 4, 4, 0): ("fpcr", 1),
+    (3, 3, 4, 4, 1): ("fpsr", 2),
+    (3, 3, 13, 0, 2): ("tpidr_el0", 3),
+    (3, 3, 13, 0, 3): ("tpidrro_el0", 4),
+    (3, 3, 14, 0, 0): ("cntfrq_el0", 5),
+    (3, 3, 14, 0, 1): ("cntpct_el0", 6),
+    (3, 3, 14, 0, 2): ("cntvct_el0", 7),
+    (3, 3, 0, 0, 1): ("ctr_el0", 8),
+    (3, 3, 0, 0, 7): ("dczid_el0", 9),
+}
+
 
 @dataclass
 class Insn:
@@ -256,11 +270,21 @@ def parse_insn(word: int, addr: int) -> Insn:
             return done("svc", "svc")
         return done("unsupported", "brk/system", False)
 
-    # ---- Thread pointer (TPIDR_EL0) ---------------------------------------
-    if (word & 0xFFFFFFE0) == 0xD53BD040:
-        return done("mrs_tpidr", "mrs")
-    if (word & 0xFFFFFFE0) == 0xD51BD040:
-        return done("msr_tpidr", "msr")
+    # ---- System register MRS/MSR ------------------------------------------
+    if (word & 0xFFD00000) == 0xD5100000:
+        is_read = bool(word & 0x00200000)
+        op0 = 2 + ((word >> 19) & 1)
+        op1 = (word >> 16) & 7
+        crn = (word >> 12) & 15
+        crm = (word >> 8) & 15
+        op2 = (word >> 5) & 7
+        rt = word & 31
+        entry = SYSREG_DECODE.get((op0, op1, crn, crm, op2))
+        if entry is None:
+            return done("unsupported", ".inst", False)
+        i.rd = rt
+        i.option = entry[1]
+        return done("mrs_sys" if is_read else "msr_sys", entry[0])
 
     if (word & 0xFFC00000) == 0xD5000000:
         if word == 0xD503201F or (word & 0xFFFFF01F) == 0xD503201F:
@@ -351,7 +375,9 @@ def parse_insn(word: int, addr: int) -> Insn:
         return done("nop", "prfm")  # PRFM literal: no-op on PC
 
     # ---- Prefetch hints (no-ops on PC) ------------------------------------
-    if (word & 0xFFC00000) in (0xF9800000, 0xF8800000):
+    if (word & 0xFFC00000) == 0xF9800000:  # PRFM (unsigned offset)
+        return done("nop", "prfm")
+    if (word & 0xFFE00C00) == 0xF8800000:  # PRFUM (unscaled)
         return done("nop", "prfm")
 
     # ---- SIMD 128-bit loads and stores (LDR/STR Q, unsigned offset) ------
@@ -380,6 +406,197 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rm = (word >> 16) & 31
         is_sub = bool(word & 0x20000000)
         return done("vec_bin", "sub" if is_sub else "add")
+
+    # ---- NEON: three-same multiply / multiply-accumulate ----------------
+    if (word & 0x3F20FC00) in (0x0E209C00, 0x0E209400, 0x2E209400):
+        size = (word >> 22) & 3
+        if size == 3:
+            return done("unsupported", ".inst", False)
+        kind_name = {0x0E209C00: "mul", 0x0E209400: "mla", 0x2E209400: "mls"}[(word & 0x3F20FC00)]
+        i.size = 8 << size
+        i.option = (word >> 30) & 1
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_mul", kind_name)
+
+    # ---- NEON: logical (AND/BIC/ORR/ORN/EOR/BSL/BIT/BIF) ------------------
+    if (word & 0x9F20FC00) == 0x0E201C00:
+        u = (word >> 29) & 1
+        sz = (word >> 22) & 3
+        names = [["and", "bic", "orr", "orn"], ["eor", "bsl", "bit", "bif"]][u][sz]
+        i.option = (word >> 30) & 1
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        i.size = 8
+        return done("vec_logic", names)
+
+    # ---- NEON: compares (three-same) --------------------------------------
+    if (word & 0x3F20FC00) in (0x0E208C00, 0x2E208C00, 0x0E203400, 0x2E203400,
+                                0x0E203C00, 0x2E203C00):
+        size = (word >> 22) & 3
+        if size == 3 and not ((word >> 30) & 1):
+            return done("unsupported", ".inst", False)
+        names = {0x0E208C00: "cmtst", 0x2E208C00: "cmeq", 0x0E203400: "cmgt",
+                 0x2E203400: "cmhi", 0x0E203C00: "cmge", 0x2E203C00: "cmhs"}[(word & 0x3F20FC00)]
+        i.size = 8 << size
+        i.option = (word >> 30) & 1
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_cmp", names)
+
+    # ---- NEON: min/max (three-same) ---------------------------------------
+    if (word & 0x3F20FC00) in (0x0E206400, 0x2E206400, 0x0E206C00, 0x2E206C00):
+        size = (word >> 22) & 3
+        if size == 3:
+            return done("unsupported", ".inst", False)
+        names = {0x0E206400: "smax", 0x2E206400: "umax", 0x0E206C00: "smin", 0x2E206C00: "umin"}[(word & 0x3F20FC00)]
+        i.size = 8 << size
+        i.option = (word >> 30) & 1
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_minmax", names)
+
+    # ---- NEON: two-register miscellaneous --------------------------------
+    if (word & 0x9F3E0C00) == 0x0E200800:
+        u = (word >> 29) & 1
+        sz = (word >> 22) & 3
+        q = (word >> 30) & 1
+        op = (word >> 12) & 0x1F
+        names = {
+            (0, 0): "rev64", (1, 0): "rev32", (0, 1): "rev16",
+            (0, 4): "cls", (1, 4): "clz", (0, 5): "cnt", (1, 5): "not",
+            (0, 8): "cmgt_zero", (1, 8): "cmge_zero", (0, 9): "cmeq_zero",
+            (1, 9): "cmle_zero", (0, 10): "cmlt_zero",
+            (0, 11): "abs", (1, 11): "neg",
+        }.get((u, op))
+        if names is None:
+            return done("unsupported", ".inst", False)
+        if names == "rev64" and sz == 3:
+            return done("unsupported", ".inst", False)
+        if names == "rev32" and sz >= 2:
+            return done("unsupported", ".inst", False)
+        if names in ("rev16", "cnt", "not") and sz != 0:
+            return done("unsupported", ".inst", False)
+        if sz == 3 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << sz
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_misc", names)
+
+    # ---- NEON: modified immediate (MOVI/MVNI/ORR/BIC) --------------------
+    if (word & 0x9FF80C00) == 0x0F000400:
+        q = (word >> 30) & 1
+        op = (word >> 29) & 1
+        imm8 = (((word >> 16) & 7) << 5) | ((word >> 5) & 31)
+        cmode = (word >> 12) & 15
+        bits = 0
+        elem = 0
+        kind_name = None
+        if (cmode & 0xC) == 0x0:
+            bits = 32
+            elem = (imm8 << (8 * ((cmode >> 1) & 3))) & 0xFFFFFFFF
+            kind_name = ("orr_imm" if op else "movi") if not (cmode & 1) else ("bic_imm" if op else "mvni")
+        elif (cmode & 0xD) == 0x8:
+            bits = 16
+            elem = (imm8 << (8 * (cmode & 1))) & 0xFFFF
+            kind_name = ("orr_imm" if op else "movi") if not (cmode & 1) else ("bic_imm" if op else "mvni")
+        elif cmode == 12 or cmode == 13:
+            bits = 32
+            sh = 16 if (cmode & 1) else 8
+            elem = (((imm8 << sh) | ((1 << sh) - 1)) & 0xFFFFFFFF)
+            kind_name = "mvni" if op else "movi"
+        elif cmode == 14:
+            bits = 8
+            elem = imm8
+            kind_name = "movi"
+        elif cmode == 15 and op == 0:
+            bits = 64
+            elem = imm8
+            kind_name = "movi"
+        if kind_name is None:
+            return done("unsupported", ".inst", False)
+        if bits == 64 and not q:
+            # MOVI Dd, #imm is a 64-bit scalar move: same byte pattern.
+            pass
+        i.size = bits
+        i.imm = elem
+        i.option = q
+        i.rd = word & 31
+        return done("vec_movi", kind_name)
+
+    # ---- NEON: Advanced SIMD copy (DUP element, INS, UMOV) ---------------
+    if (word & 0xFFE0FC00) == 0x4E001C00:  # INS (general)
+        imm5 = (word >> 16) & 31
+        if (imm5 & 15) == 0:
+            return done("unsupported", ".inst", False)
+        size = (imm5 & -imm5).bit_length() - 1
+        i.size = 8 << size
+        i.imm = imm5 >> (size + 1)
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_copy", "ins")
+    if (word & 0xBFE0FC00) == 0x0E000400:  # DUP (element)
+        imm5 = (word >> 16) & 31
+        if (imm5 & 15) == 0:
+            return done("unsupported", ".inst", False)
+        size = (imm5 & -imm5).bit_length() - 1
+        q = (word >> 30) & 1
+        if size == 3 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.imm = imm5 >> (size + 1)
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_copy", "dup_elem")
+    if (word & 0xBFE0FC00) == 0x0E003C00:  # UMOV
+        imm5 = (word >> 16) & 31
+        if (imm5 & 15) == 0:
+            return done("unsupported", ".inst", False)
+        size = (imm5 & -imm5).bit_length() - 1
+        q = (word >> 30) & 1
+        if (q == 1) != (size == 3):
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.imm = imm5 >> (size + 1)
+        i.sf = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_copy", "umov")
+
+    # ---- NEON: shift by immediate (SHL/SSHR/USHR) ------------------------
+    if (word & 0xBF80FC00) == 0x0F005400 or (word & 0x9F80FC00) == 0x0F000400:
+        immh = (word >> 19) & 0xF
+        immb = (word >> 16) & 7
+        if immh == 0:
+            return done("unsupported", ".inst", False)
+        esize = 8 << (immh.bit_length() - 1)
+        q = (word >> 30) & 1
+        if esize == 64 and not q:
+            return done("unsupported", ".inst", False)
+        imm7 = (immh << 3) | immb
+        if (word & 0xBF80FC00) == 0x0F005400:
+            kind_name = "shl"
+            shift = imm7 - esize
+            if shift < 0 or shift >= esize:
+                return done("unsupported", ".inst", False)
+        else:
+            kind_name = "ushr" if ((word >> 29) & 1) else "sshr"
+            shift = 2 * esize - imm7
+            if shift < 1 or shift > esize:
+                return done("unsupported", ".inst", False)
+        i.size = esize
+        i.option = q
+        i.imm = shift
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_shift_imm", kind_name)
 
     # ---- NEON: DUP (general) ---------------------------------------------
     if (word & 0xAEE0FC00) == 0x0E000C00:
@@ -521,6 +738,44 @@ def parse_insn(word: int, addr: int) -> Insn:
         nm = "ldur" if (sub == 0 and opc) else ("stur" if sub == 0 else ("ldr" if opc else "str"))
         return done("fpld" if opc else "fpst", nm)
 
+    # ---- LSE atomics: CAS family ------------------------------------------
+    if (word & 0xBFA07C00) == 0x88A07C00:
+        size = (word >> 30) & 3
+        if size not in (2, 3):
+            return done("unsupported", ".inst", False)
+        l = (word >> 22) & 1
+        o0 = (word >> 15) & 1
+        nm = "cas" + ("a" if l else "") + ("l" if o0 else "")
+        i.size = 4 << (size - 2)
+        i.sf = 1 if size == 3 else 0
+        i.rm = (word >> 16) & 31   # Rs: compare and loaded value
+        i.rd = word & 31           # Rt: new value
+        i.rn = (word >> 5) & 31
+        return done("cas", nm)
+
+    # ---- LSE atomics: LDADD/SWP/LDAPR -------------------------------------
+    if (word & 0xBF200C00) == 0xB8200000:
+        size = (word >> 30) & 3
+        a = (word >> 23) & 1
+        r = (word >> 22) & 1
+        rs = (word >> 16) & 31
+        o3 = (word >> 15) & 1
+        opc = (word >> 12) & 7
+        i.size = 1 << size
+        i.sf = 1 if size == 3 else 0
+        i.rm = rs
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        ar = ("a" if a else "") + ("l" if r else "")
+        if o3 == 0:
+            base = ["add", "clr", "eor", "set", "smax", "smin", "umax", "umin"][opc]
+            return done("atomic_rmw", "ld" + base + ar)
+        if opc == 0:
+            return done("atomic_rmw", "swp" + ar)
+        if opc == 4 and a == 1 and r == 0 and rs == 31:
+            return done("ldapr", "ldapr" + {0: "b", 1: "h", 2: "", 3: ""}[size])
+        return done("unsupported", ".inst", False)
+
     # ---- Load/store exclusive and acquire/release -------------------------
     if (word & 0x3F000000) == 0x08000000:
         sz = (word >> 30) & 3
@@ -555,7 +810,7 @@ def parse_insn(word: int, addr: int) -> Insn:
         return done(kind, nm)
 
     # ---- Loads and stores -------------------------------------------------
-    if ((word >> 27) & 7) == 7 and ((word >> 26) & 1) == 0:
+    if ((word >> 27) & 7) == 7 and ((word >> 26) & 1) == 0 and ((word >> 25) & 1) == 0:
         size = (word >> 30) & 3
         opc = (word >> 22) & 3
         if ((word >> 24) & 3) == 1 and not (size == 3 and opc == 2):
@@ -624,15 +879,16 @@ def parse_insn(word: int, addr: int) -> Insn:
         kind = ("sbc" if op else "adc") + ("s" if S else "")
         return done(kind, ("sbcs" if S else "sbc") if op else ("adcs" if S else "adc"))
 
-    # Conditional compare (CCMP/CCMN): bits 28..21 = 11010010, bit11 = 0
-    if (word & 0x1FE00800) == 0x1A400000:
+    # Conditional compare (CCMP/CCMN): bits 29..21 = 1 11010010, bit10 = 0
+    # bit30 op: 1 = CCMP, 0 = CCMN. bit11: 1 = immediate, 0 = register.
+    if (word & 0x3FE00400) == 0x3A400000:
         op = (word >> 30) & 1
         i.cond = (word >> 12) & 15
         i.rm = (word >> 16) & 31
         i.rn = (word >> 5) & 31
         i.imm = word & 15
-        i.option = (word >> 10) & 1  # 1 = immediate (use nzcv)
-        return done("ccmp", "ccmn" if op else "ccmp")
+        i.option = (word >> 11) & 1  # 1 = immediate (rm field is imm5)
+        return done("ccmp", "ccmp" if op else "ccmn")
 
     # Conditional select: bits 28..21 = 11010100
     if (word & 0x1FE00000) == 0x1A800000:
