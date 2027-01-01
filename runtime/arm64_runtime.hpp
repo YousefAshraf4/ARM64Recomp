@@ -1026,8 +1026,17 @@ inline bool default_import(Context& c, const char* name) {
         uint64_t dst = c.x[0];
         uint64_t lim = bounded ? c.x[1] : (1ULL << 24);
         std::string out = format_args(read_str(c.x[bounded ? 2 : 1], 4096), bounded ? 3 : 2);
-        uint64_t n = 0;
-        for (size_t i = 0; i < out.size() && n + 1 < lim; ++i) c.write8(dst + n++, (uint8_t)out[i]);
+        uint64_t n = (uint64_t)out.size();
+        if (n + 1 > lim && lim > 0) n = lim - 1;
+        uint64_t i = 0;
+        while (i < n) {
+            uint64_t cur = dst + i;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            uint64_t chunk = n - i;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            std::memcpy(c.page(dst + i) + off, out.data() + i, (size_t)chunk);
+            i += chunk;
+        }
         if (lim > 0) c.write8(dst + n, 0);
         c.x[0] = (uint64_t)out.size();
         return true;
