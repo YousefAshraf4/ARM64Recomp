@@ -70,6 +70,7 @@ struct Context {
             page_cache_ptr[i] = nullptr;
         }
         pages.reserve(256);
+        pages.max_load_factor(0.7f);
     }
     void call_import(uint64_t at, const char* name);
 
@@ -94,7 +95,7 @@ struct Context {
     inline void write8(uint64_t a, uint8_t v) { page(a)[a & 0xFFF] = v; }
     inline uint64_t read(uint64_t a, unsigned bytes) {
         unsigned off = (unsigned)(a & 0xFFF);
-        if (off + bytes <= 4096) {
+        if (__builtin_expect(off + bytes <= 4096, 1)) {
             const uint8_t* p = page(a) + off;
             if (kLittleEndian && bytes <= 8) {
                 uint64_t v = 0;
@@ -126,7 +127,7 @@ struct Context {
     }
     inline void write(uint64_t a, uint64_t v, unsigned bytes) {
         unsigned off = (unsigned)(a & 0xFFF);
-        if (off + bytes <= 4096) {
+        if (__builtin_expect(off + bytes <= 4096, 1)) {
             uint8_t* p = page(a) + off;
             if (kLittleEndian && bytes <= 8) {
                 std::memcpy(p, &v, bytes);
