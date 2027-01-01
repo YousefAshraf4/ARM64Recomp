@@ -186,6 +186,10 @@ def disasm(ins: Insn) -> str:
         vt = "4s" if ins.option else "2s"
         bt = "16b" if ins.option else "8b"
         return f"{ins.name} v{ins.rd}.{vt}, v{ins.rn}.{bt}, v{ins.rm}.{bt}"
+    if k == "vec_dot_idx":
+        vt = "4s" if ins.option else "2s"
+        bt = "16b" if ins.option else "8b"
+        return f"{ins.name} v{ins.rd}.{vt}, v{ins.rn}.{bt}, v{ins.rm}.4b[{ins.imm}]"
     if k == "vec_tbl":
         t = "16b" if ins.option else "8b"
         regs = ", ".join(f"v{(ins.rn + i) & 31}.16b" for i in range(ins.nregs))

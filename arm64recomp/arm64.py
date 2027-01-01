@@ -803,6 +803,17 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rm = (word >> 16) & 31
         return done("vec_dot", "udot" if (word & 0x20000000) else "sdot")
 
+    # ---- NEON: dot product by element (SDOT/UDOT indexed) -----------------
+    if (word & 0x9FC0F700) == 0x0F80E000:
+        q = (word >> 30) & 1
+        index = ((word >> 21) & 1) | (((word >> 11) & 1) << 1)
+        i.option = q
+        i.imm = index
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_dot_idx", "udot" if (word & 0x20000000) else "sdot")
+
     # ---- NEON: EXT (extract vector from pair) -----------------------------
     if (word & 0xBFE08400) == 0x2E000000:
         q = (word >> 30) & 1

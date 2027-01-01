@@ -465,6 +465,12 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         out.append(f"a64::vec_dot(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {signed});")
         go(next_pc)
         return
+    if k == "vec_dot_idx":
+        q = "true" if ins.option else "false"
+        signed = "true" if ins.name == "sdot" else "false"
+        out.append(f"a64::vec_dot_idx(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {signed}, {ins.imm});")
+        go(next_pc)
+        return
     if k == "vec_tbl":
         q = "true" if ins.option else "false"
         is_tbx = "true" if ins.name == "tbx" else "false"

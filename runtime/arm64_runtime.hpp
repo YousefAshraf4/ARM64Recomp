@@ -1362,6 +1362,43 @@ inline void vec_addp(Context* c, unsigned rd, unsigned rn, unsigned rm,
     c->v[rd] = lo;
     c->vhi[rd] = q ? hi : 0;
 }
+inline void vec_dot_idx(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                        bool q, bool is_signed, unsigned index) {
+    unsigned nout = q ? 4u : 2u;
+    auto byte_at = [&](uint64_t lo, uint64_t hi, unsigned pos) -> uint8_t {
+        if (pos < 8) return (uint8_t)((lo >> (8 * pos)) & 0xFF);
+        return (uint8_t)((hi >> (8 * (pos - 8))) & 0xFF);
+    };
+    uint64_t vn_lo = c->v[rn], vn_hi = c->vhi[rn];
+    uint64_t vm_lo = c->v[rm], vm_hi = c->vhi[rm];
+    uint64_t vd_lo = c->v[rd], vd_hi = c->vhi[rd];
+    unsigned base = index * 4u;
+    for (unsigned i = 0; i < nout; ++i) {
+        uint32_t cur = (i < 2) ? (uint32_t)((vd_lo >> (32 * i)) & 0xFFFFFFFFu)
+                                : (uint32_t)((vd_hi >> (32 * (i - 2))) & 0xFFFFFFFFu);
+        int32_t acc = (int32_t)cur;
+        int32_t sum = 0;
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned pos = i * 4 + k;
+            int32_t a = is_signed ? (int32_t)(int8_t)byte_at(vn_lo, vn_hi, pos)
+                                    : (int32_t)byte_at(vn_lo, vn_hi, pos);
+            int32_t b = is_signed ? (int32_t)(int8_t)byte_at(vm_lo, vm_hi, base + k)
+                                    : (int32_t)byte_at(vm_lo, vm_hi, base + k);
+            sum += a * b;
+        }
+        acc += sum;
+        uint64_t uacc = (uint64_t)(uint32_t)acc;
+        if (i < 2) {
+            vd_lo &= ~(0xFFFFFFFFULL << (32 * i));
+            vd_lo |= uacc << (32 * i);
+        } else {
+            vd_hi &= ~(0xFFFFFFFFULL << (32 * (i - 2)));
+            vd_hi |= uacc << (32 * (i - 2));
+        }
+    }
+    c->v[rd] = vd_lo;
+    c->vhi[rd] = q ? vd_hi : 0;
+}
 inline void vec_dot(Context* c, unsigned rd, unsigned rn, unsigned rm,
                     bool q, bool is_signed) {
     unsigned nout = q ? 4u : 2u;
