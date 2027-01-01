@@ -69,6 +69,7 @@ struct Context {
             page_cache_base[i] = ~0ULL;
             page_cache_ptr[i] = nullptr;
         }
+        pages.reserve(64);
     }
     void call_import(uint64_t at, const char* name);
 
