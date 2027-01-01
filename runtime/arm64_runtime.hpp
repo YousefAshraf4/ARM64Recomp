@@ -712,12 +712,19 @@ inline bool default_import(Context& c, const char* name) {
     }
     if (eq("strcat")) {
         uint64_t dst = c.x[0], src = c.x[1];
-        uint64_t len = 0;
-        while (c.read8(dst + len)) ++len;
-        for (uint64_t i = 0; i < (1ULL << 24); ++i) {
-            uint8_t ch = c.read8(src + i);
-            c.write8(dst + len + i, ch);
-            if (!ch) break;
+        uint64_t dlen = 0;
+        while (dlen < (1ULL << 24) && c.read8(dst + dlen)) ++dlen;
+        uint64_t slen = 0;
+        while (slen < (1ULL << 24) && c.read8(src + slen)) ++slen;
+        ++slen; // include terminating NUL
+        uint64_t i = 0;
+        while (i < slen) {
+            uint64_t cur = src + i;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            uint64_t chunk = slen - i;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            std::memcpy(c.page(dst + dlen + i) + off, c.page(src + i) + off, (size_t)chunk);
+            i += chunk;
         }
         c.x[0] = dst;
         return true;
