@@ -333,11 +333,12 @@ Useful things to remember:
   run. They need host stubs.
 - Indirect branches that use switch tables are not resolved yet.
 - Scalar and vector floating point (single and double) are supported. Common
-  NEON vector instructions work: loads and stores, `LD1`/`ST1`, `DUP`, `INS`,
-  `UMOV`, `MOVI`, arithmetic, compares, `SMAX`/`SMIN`, logical, shifts and
-  `FADD`/`FMUL`/`FMLA` and other vector float ops. Some vector instructions are
-  still missing (reductions, permutes, narrowing); they are reported as
-  warnings.
+  NEON vector instructions work: loads and stores, `LD1`/`ST1` (multiple and
+  single structure), `DUP`, `INS`, `UMOV`, `MOVI`, arithmetic, compares,
+  `SMAX`/`SMIN`, logical, shifts, reductions, permutes (`ZIP`/`UZP`/`TRN`/
+  `EXT`), pairwise `ADDP` and `FADD`/`FMUL`/`FMLA` and other vector float ops.
+  Some vector instructions are still missing (narrowing, widening long ops);
+  they are reported as warnings.
 - Atomics (`LDXR`/`STXR`/`LDAR`/`STLR` and LSE `CAS`/`LDADD`/`SWP`) run as
   plain loads and stores. `STXR` always reports success. This is enough for
   single-threaded game code, not for real threads.

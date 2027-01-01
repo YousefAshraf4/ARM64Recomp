@@ -390,6 +390,55 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.sp_rn = True
         return done("vec_ldst", "ldr" if (word & 0x00400000) else "str")
 
+    # ---- NEON: LD1/ST1 single structure (lane load/store) ----------------
+    if (word & 0xBF000000) == 0x0D000000:
+        rbit = (word >> 21) & 1
+        op3 = (word >> 13) & 7
+        if rbit == 0 and op3 in (0, 2, 4):
+            post = (word >> 23) & 1
+            L = (word >> 22) & 1
+            sbit = (word >> 12) & 1
+            szf = (word >> 10) & 3
+            q = (word >> 30) & 1
+            esize = 0
+            index = 0
+            if op3 == 0:
+                esize = 8
+                index = (q << 3) | (sbit << 2) | szf
+            elif op3 == 2:
+                if szf & 1:
+                    return done("unsupported", ".inst", False)
+                esize = 16
+                index = (q << 2) | (sbit << 1) | ((szf >> 1) & 1)
+            else:
+                if szf & 2:
+                    return done("unsupported", ".inst", False)
+                if szf & 1:
+                    if sbit:
+                        return done("unsupported", ".inst", False)
+                    esize = 64
+                    index = q
+                else:
+                    esize = 32
+                    index = (q << 1) | sbit
+            m = (word >> 16) & 31
+            if not post and m != 0:
+                return done("unsupported", ".inst", False)
+            i.size = esize
+            i.option = q
+            i.ra = index
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            if post:
+                if m == 31:
+                    i.imm = esize // 8
+                    i.wback = 2
+                else:
+                    i.rm = m
+                    i.wback = 3
+            return done("vec_lane", "ld1" if L else "st1")
+        return done("unsupported", ".inst", False)
+
     # ---- NEON: LD1/ST1 multiple structures (no offset / post-index) ------
     if (word & 0xBF200000) == 0x0C000000 and ((word >> 13) & 1):
         opc4 = (word >> 12) & 0xF
@@ -522,6 +571,35 @@ def parse_insn(word: int, addr: int) -> Insn:
                 i.rd = word & 31
                 i.rn = (word >> 5) & 31
                 return done("vec_fp_misc", fp_names)
+
+    # ---- NEON: permutes (ZIP/UZP/TRN) and pairwise ADDP -------------------
+    perm = {0x0E003800: "zip1", 0x0E007800: "zip2", 0x0E001800: "uzp1",
+            0x0E005800: "uzp2", 0x0E002800: "trn1", 0x0E006800: "trn2",
+            0x0E20BC00: "addp"}.get(word & 0xBF20FC00)
+    if perm:
+        size = (word >> 22) & 3
+        q = (word >> 30) & 1
+        if size == 3 and not q:
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_addp" if perm == "addp" else "vec_perm", perm)
+
+    # ---- NEON: EXT (extract vector from pair) -----------------------------
+    if (word & 0xBFE08400) == 0x2E000000:
+        q = (word >> 30) & 1
+        imm4 = (word >> 11) & 0xF
+        if not q and (imm4 & 8):
+            return done("unsupported", ".inst", False)
+        i.option = q
+        i.imm = imm4
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_ext", "ext")
 
     # ---- NEON: across-vector reductions (ADDV/SMAXV/UMINV/SADDLV...) -----
     if (word & 0x9F3E0C00) == 0x0E300800:
@@ -834,24 +912,47 @@ def parse_insn(word: int, addr: int) -> Insn:
             return done("fpst", "str")
         return done("fpld", "ldr")
 
-    if (word & 0xFF000000) in (0xBC000000, 0xFC000000):
-        is_double = (word >> 30) & 1
+    if (word & 0xFF000000) in (0x3C000000, 0x7C000000, 0xBC000000, 0xFC000000):
+        szf = (word >> 30) & 3
         opc = (word >> 22) & 3
         sub = (word >> 10) & 3
-        if opc > 1 or sub == 2:
-            return done("unsupported", ".inst", False)
-        i.size = 8 if is_double else 4
-        i.ftype = 1 if is_double else 0
-        i.imm = sext((word >> 12) & 0x1FF, 9)
-        i.rd = word & 31
-        i.rn = (word >> 5) & 31
-        i.sp_rn = True
-        if sub == 1:
-            i.wback = 2
-        elif sub == 3:
-            i.wback = 1
-        nm = "ldur" if (sub == 0 and opc) else ("stur" if sub == 0 else ("ldr" if opc else "str"))
-        return done("fpld" if opc else "fpst", nm)
+        is_vec = (szf == 0 and opc in (2, 3))
+        is_scalar = (szf in (2, 3) and opc in (0, 1))
+        if is_vec or is_scalar:
+            if is_vec:
+                i.size = 16
+                is_load = opc == 3
+            else:
+                i.size = 4 if szf == 2 else 8
+                i.ftype = szf - 2
+                is_load = opc == 1
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            i.sp_rn = True
+            nm_base = "ldr" if is_load else "str"
+            if sub == 2:
+                if ((word >> 21) & 1) != 1:
+                    return done("unsupported", ".inst", False)
+                i.rm = (word >> 16) & 31
+                i.option = (word >> 13) & 7
+                sbit = (word >> 12) & 1
+                i.shift_amt = (i.size.bit_length() - 1) if sbit else 0
+                if is_vec:
+                    return done("vec_ldst_reg", nm_base)
+                return done("fpld_reg" if is_load else "fpst_reg", nm_base)
+            i.imm = sext((word >> 12) & 0x1FF, 9)
+            if sub == 0:
+                nm_base = "ldur" if is_load else "stur"
+            elif sub == 1:
+                i.wback = 2
+            elif sub == 3:
+                i.wback = 1
+            else:
+                return done("unsupported", ".inst", False)
+            if is_vec:
+                return done("vec_ldst", nm_base)
+            return done("fpld" if is_load else "fpst", nm_base)
+        return done("unsupported", ".inst", False)
 
     # ---- LSE atomics: CAS family ------------------------------------------
     if (word & 0xBFA07C00) == 0x88A07C00:

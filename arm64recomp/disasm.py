@@ -109,10 +109,10 @@ def disasm(ins: Insn) -> str:
             return f"fmov {_fpr(ins.rd, ins.ftype)}, {gpr(ins.rn, ins.sf)}"
         return f"{ins.name} {gpr(ins.rd, ins.sf)}, {_fpr(ins.rn, ins.ftype)}"
 
-    if k in ("fpld", "fpst"):
+    if k in ("fpld", "fpst", "fpld_reg", "fpst_reg"):
         return f"{ins.name} {_fpr(ins.rd, ins.ftype)}, {_addr(ins)}"
 
-    if k == "vec_ldst":
+    if k in ("vec_ldst", "vec_ldst_reg"):
         return f"{ins.name} q{ins.rd}, {_addr(ins)}"
 
     if k in ("vec_ldp", "vec_stp"):
@@ -162,6 +162,22 @@ def disasm(ins: Insn) -> str:
         tb = _vec_type(ins.size, ins.option)
         td = _vec_type(ins.size * 2, 1)
         return f"{ins.name} v{ins.rd}.{td}, v{ins.rn}.{tb}, #{ins.imm}"
+    if k in ("vec_perm", "vec_addp"):
+        t = _vec_type(ins.size, ins.option)
+        return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
+    if k == "vec_ext":
+        t = "16b" if ins.option else "8b"
+        return f"ext v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}, #{ins.imm}"
+    if k == "vec_lane":
+        lt = _lane_type(ins.size)
+        base = _mem_base(ins.rn)
+        if ins.wback == 2:
+            dst = f"[{base}], {_imm(ins.imm)}"
+        elif ins.wback == 3:
+            dst = f"[{base}], {gpr(ins.rm, 1)}"
+        else:
+            dst = f"[{base}]"
+        return f"{ins.name} {{v{ins.rd}.{lt}}}[{ins.ra}], {dst}"
     if k == "vec_across":
         src = _vec_type(ins.size, ins.option)
         db = ins.size * 2 if ins.name.endswith("lv") else ins.size
@@ -270,18 +286,20 @@ def disasm(ins: Insn) -> str:
 
 def _addr(ins: Insn) -> str:
     base = _mem_base(ins.rn)
-    if ins.kind == "ldst_reg":
+    if ins.kind in ("ldst_reg", "fpld_reg", "fpst_reg", "vec_ldst_reg"):
         idx = gpr(ins.rm, 1 if ins.option in (3, 7) else 0)
-        ext = EXTEND_NAMES[ins.option] if ins.option != 3 else ""
         s = f"[{base}, {idx}"
-        if ext:
-            s += f", {ext}"
-        if ins.shift_amt:
-            s += f" #{ins.shift_amt}"
+        if ins.option == 3:
+            if ins.shift_amt:
+                s += f", lsl #{ins.shift_amt}"
+        else:
+            s += f", {EXTEND_NAMES[ins.option]}"
+            if ins.shift_amt:
+                s += f" #{ins.shift_amt}"
         return s + "]"
-    if ins.kind in ("ldst_post", "ldp", "stp", "fpld", "fpst", "vec_ldp", "vec_stp") and ins.wback == 2:
+    if ins.kind in ("ldst_post", "ldp", "stp", "fpld", "fpst", "vec_ldp", "vec_stp", "vec_ldst") and ins.wback == 2:
         return f"[{base}], {_imm(ins.imm)}"
-    if ins.kind in ("ldst_pre", "ldp", "stp", "fpld", "fpst", "vec_ldp", "vec_stp") and ins.wback == 1:
+    if ins.kind in ("ldst_pre", "ldp", "stp", "fpld", "fpst", "vec_ldp", "vec_stp", "vec_ldst") and ins.wback == 1:
         return f"[{base}, {_imm(ins.imm)}]!"
     if ins.imm == 0:
         return f"[{base}]"

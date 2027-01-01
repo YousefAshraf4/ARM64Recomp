@@ -1245,6 +1245,90 @@ inline void vec_across(Context* c, unsigned rd, unsigned rn, unsigned bits,
     c->vhi[rd] = 0;
 }
 
+inline uint64_t vec_pair_lane(uint64_t lo, uint64_t hi, unsigned bits, unsigned idx) {
+    unsigned shift = idx * bits;
+    uint64_t mask = vec_elem_mask(bits);
+    if (shift < 64) return (lo >> shift) & mask;
+    return (hi >> (shift - 64)) & mask;
+}
+inline void vec_perm(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                     unsigned bits, bool q, int op) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    bool part = (op & 1) != 0;
+    uint64_t lo = 0, hi = 0;
+    auto put = [&](unsigned idx, uint64_t val) {
+        unsigned shift = idx * bits;
+        if (shift < 64) lo |= (val & mask) << shift;
+        else hi |= (val & mask) << (shift - 64);
+    };
+    auto get = [&](unsigned idx) -> uint64_t {
+        if (idx < elements) return vec_pair_lane(c->v[rn], c->vhi[rn], bits, idx);
+        return vec_pair_lane(c->v[rm], c->vhi[rm], bits, idx - elements);
+    };
+    if (op <= 1) {  // zip1 / zip2
+        unsigned pairs = elements / 2, base = part ? pairs : 0;
+        for (unsigned p = 0; p < pairs; ++p) {
+            put(2 * p, vec_pair_lane(c->v[rn], c->vhi[rn], bits, base + p));
+            put(2 * p + 1, vec_pair_lane(c->v[rm], c->vhi[rm], bits, base + p));
+        }
+    } else if (op <= 3) {  // uzp1 / uzp2
+        for (unsigned e = 0; e < elements; ++e) put(e, get(2 * e + (part ? 1 : 0)));
+    } else {  // trn1 / trn2
+        unsigned pairs = elements / 2;
+        for (unsigned p = 0; p < pairs; ++p) {
+            put(2 * p, vec_pair_lane(c->v[rn], c->vhi[rn], bits, 2 * p + (part ? 1 : 0)));
+            put(2 * p + 1, vec_pair_lane(c->v[rm], c->vhi[rm], bits, 2 * p + (part ? 1 : 0)));
+        }
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_addp(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                     unsigned bits, bool q) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    uint64_t lo = 0, hi = 0;
+    auto get = [&](unsigned idx) -> uint64_t {
+        if (idx < elements) return vec_pair_lane(c->v[rn], c->vhi[rn], bits, idx);
+        return vec_pair_lane(c->v[rm], c->vhi[rm], bits, idx - elements);
+    };
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t val = (get(2 * e) + get(2 * e + 1)) & mask;
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= val << shift;
+        else hi |= val << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_ext(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                    bool q, unsigned imm4) {
+    unsigned nbytes = q ? 16 : 8;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned i = 0; i < nbytes; ++i) {
+        unsigned idx = (i + imm4) % (2 * nbytes);
+        uint8_t byte = (idx < nbytes) ? (uint8_t)((c->v[rn] >> (8 * idx)) & 0xFF)
+                                      : (uint8_t)((c->v[rm] >> (8 * (idx - nbytes))) & 0xFF);
+        if (i < 8) lo |= (uint64_t)byte << (8 * i);
+        else hi |= (uint64_t)byte << (8 * (i - 8));
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_lane_ldst(Context* c, unsigned rt, uint64_t addr, unsigned bits,
+                          unsigned index, bool q, bool is_load) {
+    (void)q;
+    unsigned esize = bits / 8;
+    if (is_load) {
+        uint64_t val = c->read(addr, esize);
+        vec_ins_gpr(c, rt, val, bits, index);
+    } else {
+        uint64_t val = vec_pair_lane(c->v[rt], c->vhi[rt], bits, index);
+        c->write(addr, val, esize);
+    }
+}
+
 inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }
 inline uint64_t trunc_sf(uint64_t v, int sf) { return sf ? v : (v & 0xFFFFFFFFULL); }
 inline int64_t sext_sf(uint64_t v, int sf) {

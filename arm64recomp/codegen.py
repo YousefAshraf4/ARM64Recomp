@@ -27,6 +27,7 @@ VEC_FP_CMP_OP = {"fcmeq": 0, "fcmge": 1, "fcmgt": 2}
 VEC_FP_MISC_OP = {"fabs": 0, "fneg": 1, "fsqrt": 2, "fcvtzs": 3, "fcvtzu": 4}
 VEC_ACROSS_OP = {"addv": 0, "smaxv": 1, "sminv": 2, "umaxv": 3, "uminv": 4,
                  "saddlv": 5, "uaddlv": 6}
+VEC_PERM_OP = {"zip1": 0, "zip2": 1, "uzp1": 2, "uzp2": 3, "trn1": 4, "trn2": 5}
 ATOMIC_RMW_OP = {"ldadd": 0, "ldclr": 1, "ldeor": 2, "ldset": 3, "ldsmax": 4,
                  "ldsmin": 5, "ldumax": 6, "ldumin": 7, "swp": 8}
 SYSREG_READ = {0: "c->flags", 1: "c->fpcr", 2: "c->fpsr", 3: "c->tpidr", 4: "c->tpidrro",
@@ -353,6 +354,14 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
             out.append(rs(ins.rd, "r"))
         go(next_pc)
         return
+    if k in ("fpld_reg", "fpst_reg"):
+        out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true) + a64::extend_v64(a64::rget(c, {ins.rm}, false), {ins.option}, {ins.shift_amt});")
+        if k == "fpst_reg":
+            out.append(f"c->write(addr, c->v[{ins.rd}], {ins.size});")
+        else:
+            out.append(f"c->v[{ins.rd}] = c->read(addr, {ins.size});")
+        go(next_pc)
+        return
     if k in ("fpld", "fpst"):
         if ins.wback == 2:
             out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true);")
@@ -373,11 +382,54 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
 
     # ---- SIMD vectors -----------------------------------------------------
     if k == "vec_ldst":
-        out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
-        if ins.name == "str":
+        if ins.wback == 2:
+            out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true);")
+            out.append(f"uint64_t newbase = addr + (int64_t)({ins.imm});")
+        elif ins.wback == 1:
+            out.append(f"uint64_t newbase = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
+            out.append("uint64_t addr = newbase;")
+        else:
+            out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true) + (int64_t)({ins.imm});")
+        if ins.name.startswith("st"):
             out.append(f"a64::store_vec(c, {ins.rd}, addr, 16);")
         else:
             out.append(f"a64::load_vec(c, {ins.rd}, addr, 16);")
+        if ins.wback:
+            out.append(rs(ins.rn, "newbase", True))
+        go(next_pc)
+        return
+    if k == "vec_ldst_reg":
+        out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true) + a64::extend_v64(a64::rget(c, {ins.rm}, false), {ins.option}, {ins.shift_amt});")
+        if ins.name.startswith("st"):
+            out.append(f"a64::store_vec(c, {ins.rd}, addr, 16);")
+        else:
+            out.append(f"a64::load_vec(c, {ins.rd}, addr, 16);")
+        go(next_pc)
+        return
+    if k == "vec_perm":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_perm(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_PERM_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_addp":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_addp(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q});")
+        go(next_pc)
+        return
+    if k == "vec_ext":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_ext(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {ins.imm});")
+        go(next_pc)
+        return
+    if k == "vec_lane":
+        q = "true" if ins.option else "false"
+        is_load = "true" if ins.name == "ld1" else "false"
+        out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true);")
+        out.append(f"a64::vec_lane_ldst(c, {ins.rd}, addr, {ins.size}, {ins.ra}, {q}, {is_load});")
+        if ins.wback == 2:
+            out.append(f"a64::rset(c, {ins.rn}, addr + {ins.imm}, true);")
+        elif ins.wback == 3:
+            out.append(f"a64::rset(c, {ins.rn}, addr + a64::rget(c, {ins.rm}, false), true);")
         go(next_pc)
         return
     if k in ("vec_ldp", "vec_stp"):

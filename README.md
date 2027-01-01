@@ -176,12 +176,14 @@ Floating point (single `S` and double `D`): `FMOV` (register, GPR and FP),
 `FRINTP`, `FRINTM`, `FRINTZ`, `FRINTA`, `FCMP`, `FCMPE`, `FCVT` (S<->D),
 `SCVTF`, `UCVTF`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`,
 `FCVTZS`/`ZU`, `FCVTAS`/`AU`, and scalar `LDR`/`STR` of `S`/`D` registers
-(unsigned offset, unscaled, pre-index and post-index).
+(unsigned offset, unscaled, pre-index, post-index and register offset).
 NEON/SIMD vectors (64-bit D and 128-bit Q forms, lanes in `Context::v` and
 `Context::vhi`): 128-bit `LDR`/`STR Q` and `LDP`/`STP` (Q, D and S registers
-with offset, pre-index and post-index modes); `LD1`/`ST1` multiple structures
-for one to four registers with no offset or post-index (immediate or register,
-with writeback); `DUP` (general and element), `INS` (general), `UMOV`;
+with offset, pre-index, post-index, unscaled and register-offset modes);
+`LD1`/`ST1` multiple structures for one to four registers with no offset or
+post-index (immediate or register, with writeback); `LD1`/`ST1` single
+structure (lane load/store) with no offset or post-index; `DUP` (general and
+element), `INS` (general), `UMOV`;
 `MOVI`/`MVNI`/`ORR`/`BIC` modified immediate; vector `ADD`/`SUB`, `MUL`/`MLA`/
 `MLS`, `SMAX`/`SMIN`/`UMAX`/`UMIN`, compares (`CMEQ`/`CMGT`/`CMGE`/`CMHI`/
 `CMHS`/`CMTST`), logical (`AND`/`BIC`/`ORR`/`ORN`/`EOR`/`BSL`/`BIT`/`BIF`),
@@ -189,7 +191,8 @@ two-register misc (`NOT`/`CNT`/`REV64`/`REV32`/`REV16`/`CLS`/`CLZ`/`ABS`/
 `NEG` and compares with zero), shifts by immediate (`SHL`/`SSHR`/`USHR`),
 variable shifts (`SSHL`/`USHL`), long shifts (`SSHLL`/`USHLL`/`SSHLL2`/
 `USHLL2`, covers `SXTL`/`UXTL`), across-vector reductions (`ADDV`/`SMAXV`/
-`SMINV`/`UMAXV`/`UMINV`/`SADDLV`/`UADDLV`), vector floating point (`FADD`/`FSUB`/`FMUL`/
+`SMINV`/`UMAXV`/`UMINV`/`SADDLV`/`UADDLV`), permutes (`ZIP1`/`ZIP2`/`UZP1`/
+`UZP2`/`TRN1`/`TRN2`/`EXT`), pairwise `ADDP`, vector floating point (`FADD`/`FSUB`/`FMUL`/
 `FDIV`/`FMLA`/`FMLS`, `FCMEQ`/`FCMGE`/`FCMGT`, `FABS`/`FNEG`/`FSQRT`/
 `FCVTZS`/`FCVTZU`).
 
@@ -206,9 +209,9 @@ Generated code is emitted as straight-line C++ with `goto` for internal
 branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
-Not supported yet: several NEON/SIMD instructions (permutes such as
-`ZIP`/`UZP`/`TRN`, pairwise ops, narrowing shifts, half-precision 16-bit
-floating point), pointer authentication, and some system instructions.
+Not supported yet: several NEON/SIMD instructions (narrowing shifts,
+widening/pairwise long arithmetic, half-precision 16-bit floating point),
+pointer authentication, and some system instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap

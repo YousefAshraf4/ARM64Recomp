@@ -445,6 +445,43 @@ def build_libso() -> bytes:
     put(0x1344, 0x4E083C89)              # umov x9, v4.d[0]
     put(0x1348, 0x4E083CAA)              # umov x10, v5.d[0]
     put(0x134C, RET)
+    # vec_perm at 0x1360: ld1 single, zip/uzp/trn, ext, addp, st1/ld1 lane
+    put(0x1360, 0x4C407860)              # ld1 {v0.4s}, [x3]
+    put(0x1364, 0x4C407881)              # ld1 {v1.4s}, [x4]
+    put(0x1368, 0x4E813802)              # zip1 v2.4s, v0.4s, v1.4s
+    put(0x136C, 0x4E817803)              # zip2 v3.4s, v0.4s, v1.4s
+    put(0x1370, 0x4E811804)              # uzp1 v4.4s, v0.4s, v1.4s
+    put(0x1374, 0x4E815805)              # uzp2 v5.4s, v0.4s, v1.4s
+    put(0x1378, 0x4E812806)              # trn1 v6.4s, v0.4s, v1.4s
+    put(0x137C, 0x4E816807)              # trn2 v7.4s, v0.4s, v1.4s
+    put(0x1380, 0x6E012008)              # ext v8.16b, v0.16b, v1.16b, #4
+    put(0x1384, 0x4EA1BC09)              # addp v9.4s, v0.4s, v1.4s
+    put(0x1388, 0x0D9F9049)              # st1 {v9.s}[1], [x2], #4
+    put(0x138C, 0x4D40806A)              # ld1 {v10.s}[2], [x3]
+    put(0x1390, 0x0E043C40)              # umov w0, v2.s[0]
+    put(0x1394, 0x0E0C3C41)              # umov w1, v2.s[1]
+    put(0x1398, 0x0E0C3C65)              # umov w5, v3.s[1]
+    put(0x139C, 0x0E143C86)              # umov w6, v4.s[2]
+    put(0x13A0, 0x0E1C3CA7)              # umov w7, v5.s[3]
+    put(0x13A4, 0x0E1C3CC8)              # umov w8, v6.s[3]
+    put(0x13A8, 0x0E143CE9)              # umov w9, v7.s[2]
+    put(0x13AC, 0x0E043D0B)              # umov w11, v8.s[0]
+    put(0x13B0, 0x0E1C3D0C)              # umov w12, v8.s[3]
+    put(0x13B4, 0x0E143D2D)              # umov w13, v9.s[2]
+    put(0x13B8, 0x0E143D4E)              # umov w14, v10.s[2]
+    put(0x13BC, 0x0E043D4F)              # umov w15, v10.s[0]
+    put(0x13C0, RET)
+    # vec_mem at 0x13E0: vector/scalar FP loads and stores, all addressing modes
+    put(0x13E0, 0x3C810440)              # str q0, [x2], #16
+    put(0x13E4, 0x3CDF0041)              # ldur q1, [x2, #-16]
+    put(0x13E8, 0x3C810C40)              # str q0, [x2, #16]!
+    put(0x13EC, 0x3DC00042)              # ldr q2, [x2]
+    put(0x13F0, 0x3CA57840)              # str q0, [x2, x5, lsl #4]
+    put(0x13F4, 0x3CC20043)              # ldur q3, [x2, #32]
+    put(0x13F8, 0x3CE57844)              # ldr q4, [x2, x5, lsl #4]
+    put(0x13FC, 0xFC257841)              # str d1, [x2, x5, lsl #3]
+    put(0x1400, 0xFC657840)              # ldr d0, [x2, x5, lsl #3]
+    put(0x1404, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -491,6 +528,8 @@ def build_libso() -> bytes:
     i_vldstm = dstr("ldst_multi")
     i_vshift2 = dstr("vec_shift2")
     i_vacross = dstr("vec_across")
+    i_vperm = dstr("vec_perm")
+    i_vmem = dstr("vec_mem")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -523,6 +562,8 @@ def build_libso() -> bytes:
     dynsym += sym(i_vldstm, 0x12, 1, 0x12C0, 0x14)
     dynsym += sym(i_vshift2, 0x12, 1, 0x12E0, 0x34)
     dynsym += sym(i_vacross, 0x12, 1, 0x1320, 0x30)
+    dynsym += sym(i_vperm, 0x12, 1, 0x1360, 0x64)
+    dynsym += sym(i_vmem, 0x12, 1, 0x13E0, 0x28)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -971,6 +1012,56 @@ int main() {
         CHECK(c.x[10] == 0x00000003FFFFFFF0ULL); // uaddlv: 4 * 0xFFFFFFFC
     }
     {
+        // permutes, ext, addp, LD1/ST1 single-structure lanes
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        for (uint64_t i = 0; i < 4; ++i) {
+            c.write(0x26000 + i * 4, i + 1, 4);
+            c.write(0x26040 + i * 4, i + 5, 4);
+        }
+        c.x[2] = 0x27000; c.x[3] = 0x26000; c.x[4] = 0x26040;
+        arm64recomp::call_function(&c, 0x1360);
+        CHECK(c.unsupported == 0);
+        CHECK((uint32_t)c.x[0] == 1u);   // zip1 lane0
+        CHECK((uint32_t)c.x[1] == 5u);   // zip1 lane1
+        CHECK((uint32_t)c.x[5] == 7u);   // zip2 lane1
+        CHECK((uint32_t)c.x[6] == 5u);   // uzp1 lane2
+        CHECK((uint32_t)c.x[7] == 8u);   // uzp2 lane3
+        CHECK((uint32_t)c.x[8] == 7u);   // trn1 lane3
+        CHECK((uint32_t)c.x[9] == 4u);   // trn2 lane2
+        CHECK((uint32_t)c.x[11] == 2u);  // ext word0
+        CHECK((uint32_t)c.x[12] == 5u);  // ext word3
+        CHECK((uint32_t)c.x[13] == 11u); // addp lane2
+        CHECK((uint32_t)c.x[14] == 1u);  // ld1 lane2
+        CHECK((uint32_t)c.x[15] == 0u);  // lane0 unchanged
+        CHECK(c.vhi[10] == 1ULL && c.v[10] == 0ULL);
+        CHECK(c.x[2] == 0x27004ULL);
+        CHECK(c.read(0x27000, 4) == 7ULL);
+    }
+    {
+        // vector/scalar FP loads and stores: post/pre/unscaled/register
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[2] = 0x28000; c.x[5] = 2;
+        c.v[0] = 0x1111111122222222ULL;
+        c.vhi[0] = 0x3333333344444444ULL;
+        arm64recomp::call_function(&c, 0x13E0);
+        CHECK(c.unsupported == 0);
+        CHECK(c.x[2] == 0x28020ULL);
+        CHECK(c.read(0x28000, 8) == 0x1111111122222222ULL);
+        CHECK(c.read(0x28008, 8) == 0x3333333344444444ULL);
+        CHECK(c.read(0x28020, 8) == 0x1111111122222222ULL);
+        CHECK(c.read(0x28028, 8) == 0x3333333344444444ULL);
+        CHECK(c.read(0x28030, 8) == 0x1111111122222222ULL);
+        CHECK(c.read(0x28040, 8) == 0x1111111122222222ULL);
+        CHECK(c.read(0x28048, 8) == 0x3333333344444444ULL);
+        CHECK(c.v[1] == 0x1111111122222222ULL && c.vhi[1] == 0x3333333344444444ULL);
+        CHECK(c.v[2] == 0x1111111122222222ULL && c.vhi[2] == 0x3333333344444444ULL);
+        CHECK(c.v[3] == 0x1111111122222222ULL && c.vhi[3] == 0x3333333344444444ULL);
+        CHECK(c.v[4] == 0x1111111122222222ULL && c.vhi[4] == 0x3333333344444444ULL);
+        CHECK(c.v[0] == 0x1111111122222222ULL);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -1148,6 +1239,19 @@ def main() -> int:
     for line in ["addv s1, v0.4s", "smaxv s2, v0.4s", "uminv s3, v0.4s",
                  "saddlv d4, v0.4s", "uaddlv d5, v0.4s"]:
         assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_perm")
+    for line in ["ld1 {v0.4s}, [x3]", "zip1 v2.4s, v0.4s, v1.4s",
+                 "zip2 v3.4s, v0.4s, v1.4s", "uzp1 v4.4s, v0.4s, v1.4s",
+                 "trn2 v7.4s, v0.4s, v1.4s", "ext v8.16b, v0.16b, v1.16b, #4",
+                 "addp v9.4s, v0.4s, v1.4s", "st1 {v9.s}[1], [x2], #0x4",
+                 "ld1 {v10.s}[2], [x3]"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_mem")
+    for line in ["str q0, [x2], #0x10", "ldur q1, [x2, #-0x10]",
+                 "str q0, [x2, #0x10]!", "ldr q2, [x2]",
+                 "str q0, [x2, x5, lsl #4]", "ldur q3, [x2, #0x20]",
+                 "ldr q4, [x2, x5, lsl #4]"]:
+        assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -1161,7 +1265,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 25 functions" in r.stdout, r.stdout
+    assert "Recompiled 27 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
