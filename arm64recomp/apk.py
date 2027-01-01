@@ -231,6 +231,10 @@ class Apk:
             raise ApkError(f"cannot open APK: {e}") from e
         self.infos = {i.filename: i for i in self._zip.infolist()}
         self._manifest_tree: XmlNode | None = None
+        self._manifest_xml: str | None = None
+        self._native_libs: dict[str, list[tuple[str, int]]] | None = None
+        self._dex_names: list[str] | None = None
+        self._summary: dict | None = None
 
     def has(self, name: str) -> bool:
         return name in self.infos
@@ -249,25 +253,33 @@ class Apk:
         return self._manifest_tree
 
     def manifest_xml(self) -> str:
-        return '<?xml version="1.0" encoding="utf-8"?>\n' + node_to_xml(self.manifest_tree())
+        if self._manifest_xml is None:
+            self._manifest_xml = '<?xml version="1.0" encoding="utf-8"?>\n' + node_to_xml(self.manifest_tree())
+        return self._manifest_xml
 
     def native_libs(self) -> dict[str, list[tuple[str, int]]]:
-        out: dict[str, list[tuple[str, int]]] = {}
-        for name, info in sorted(self.infos.items()):
-            parts = name.split("/")
-            if len(parts) == 3 and parts[0] == "lib" and (parts[2].endswith(".so") or ".so." in parts[2]):
-                out.setdefault(parts[1], []).append((parts[2], info.file_size))
-        return out
+        if self._native_libs is None:
+            out: dict[str, list[tuple[str, int]]] = {}
+            for name, info in sorted(self.infos.items()):
+                parts = name.split("/")
+                if len(parts) == 3 and parts[0] == "lib" and (parts[2].endswith(".so") or ".so." in parts[2]):
+                    out.setdefault(parts[1], []).append((parts[2], info.file_size))
+            self._native_libs = out
+        return self._native_libs
 
     def dex_names(self) -> list[str]:
-        names = [n for n in self.infos if n.startswith("classes") and n.endswith(".dex")]
-        def key(n: str):
-            stem = n[:-4]
-            tail = stem[len("classes"):]
-            return (0, 0) if not tail else (1, int(tail) if tail.isdigit() else 999)
-        return sorted(names, key=key)
+        if self._dex_names is None:
+            names = [n for n in self.infos if n.startswith("classes") and n.endswith(".dex")]
+            def key(n: str):
+                stem = n[:-4]
+                tail = stem[len("classes"):]
+                return (0, 0) if not tail else (1, int(tail) if tail.isdigit() else 999)
+            self._dex_names = sorted(names, key=key)
+        return self._dex_names
 
     def summary(self) -> dict:
+        if self._summary is not None:
+            return self._summary
         tree = self.manifest_tree()
         res: dict = {"package": tree.get("package"), "version_name": tree.get("versionName"),
                      "version_code": tree.get("versionCode")}
@@ -297,4 +309,5 @@ class Apk:
         res["libraries"] = [n for n in self.native_libs()]
         res["dex_files"] = self.dex_names()
         res["entry_count"] = len(self.infos)
+        self._summary = res
         return res

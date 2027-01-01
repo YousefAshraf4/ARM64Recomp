@@ -122,8 +122,15 @@ def _apk_dex(path: Path, opts: dict) -> str:
     code = opts.get("code") if "code" in opts else None
     out: list[str] = []
     total_classes = total_methods = total_native = 0
+    dex_cache = getattr(apk, "_web_dex_cache", None)
+    if dex_cache is None:
+        dex_cache = {}
+        apk._web_dex_cache = dex_cache
     for name in names:
-        dex = DexFile(apk.read(name), name)
+        dex = dex_cache.get(name)
+        if dex is None:
+            dex = DexFile(apk.read(name), name)
+            dex_cache[name] = dex
         if code is not None:
             low = str(code).lower()
             for cls in dex.classes:
