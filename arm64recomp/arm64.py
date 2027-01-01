@@ -523,6 +523,26 @@ def parse_insn(word: int, addr: int) -> Insn:
                 i.rn = (word >> 5) & 31
                 return done("vec_fp_misc", fp_names)
 
+    # ---- NEON: across-vector reductions (ADDV/SMAXV/UMINV/SADDLV...) -----
+    if (word & 0x9F3E0C00) == 0x0E300800:
+        u = (word >> 29) & 1
+        sz = (word >> 22) & 3
+        q = (word >> 30) & 1
+        opc = (word >> 12) & 0x1F
+        nm = {
+            (0, 27): "addv", (0, 10): "smaxv", (0, 26): "sminv",
+            (1, 10): "umaxv", (1, 26): "uminv",
+            (0, 3): "saddlv", (1, 3): "uaddlv",
+        }.get((u, opc))
+        if nm:
+            if sz == 3 or (sz == 2 and not q):
+                return done("unsupported", ".inst", False)
+            i.size = 8 << sz
+            i.option = q
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
+            return done("vec_across", nm)
+
     # ---- NEON: two-register miscellaneous --------------------------------
     if (word & 0x9F3E0C00) == 0x0E200800:
         u = (word >> 29) & 1

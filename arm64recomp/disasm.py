@@ -162,6 +162,11 @@ def disasm(ins: Insn) -> str:
         tb = _vec_type(ins.size, ins.option)
         td = _vec_type(ins.size * 2, 1)
         return f"{ins.name} v{ins.rd}.{td}, v{ins.rn}.{tb}, #{ins.imm}"
+    if k == "vec_across":
+        src = _vec_type(ins.size, ins.option)
+        db = ins.size * 2 if ins.name.endswith("lv") else ins.size
+        dl = {8: "b", 16: "h", 32: "s", 64: "d"}[db]
+        return f"{ins.name} {dl}{ins.rd}, v{ins.rn}.{src}"
     if k == "vec_fp_bin":
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"

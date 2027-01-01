@@ -25,6 +25,8 @@ VEC_IMM_OP = {"movi": 0, "mvni": 1, "orr_imm": 2, "bic_imm": 3}
 VEC_FP_OP = {"fadd": 0, "fsub": 1, "fmul": 2, "fdiv": 3, "fmla": 4, "fmls": 5}
 VEC_FP_CMP_OP = {"fcmeq": 0, "fcmge": 1, "fcmgt": 2}
 VEC_FP_MISC_OP = {"fabs": 0, "fneg": 1, "fsqrt": 2, "fcvtzs": 3, "fcvtzu": 4}
+VEC_ACROSS_OP = {"addv": 0, "smaxv": 1, "sminv": 2, "umaxv": 3, "uminv": 4,
+                 "saddlv": 5, "uaddlv": 6}
 ATOMIC_RMW_OP = {"ldadd": 0, "ldclr": 1, "ldeor": 2, "ldset": 3, "ldsmax": 4,
                  "ldsmin": 5, "ldumax": 6, "ldumin": 7, "swp": 8}
 SYSREG_READ = {0: "c->flags", 1: "c->fpcr", 2: "c->fpsr", 3: "c->tpidr", 4: "c->tpidrro",
@@ -467,6 +469,11 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         q = "true" if ins.option else "false"
         uns = "true" if ins.name.startswith("ushll") else "false"
         out.append(f"a64::vec_shift_long(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {ins.imm}, {uns});")
+        go(next_pc)
+        return
+    if k == "vec_across":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_across(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_ACROSS_OP[ins.name]});")
         go(next_pc)
         return
     if k == "vec_fp_bin":

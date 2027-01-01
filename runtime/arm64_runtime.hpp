@@ -1213,6 +1213,38 @@ inline void vec_shift_long(Context* c, unsigned rd, unsigned rn, unsigned bits,
     c->vhi[rd] = hi;
 }
 
+inline void vec_across(Context* c, unsigned rd, unsigned rn, unsigned bits,
+                       bool q, int op) {
+    unsigned esize = bits;
+    unsigned elements = (64u << (q ? 1 : 0)) / esize;
+    uint64_t emask = vec_elem_mask(esize);
+    uint64_t acc = 0;
+    bool has = false;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t val = (e * esize < 64)
+            ? ((c->v[rn] >> (e * esize)) & emask)
+            : ((c->vhi[rn] >> (e * esize - 64)) & emask);
+        if (op == 0 || op == 5 || op == 6) {                 // sums
+            uint64_t term = (op == 6) ? val : (uint64_t)vec_sext(val, esize);
+            acc += term;
+        } else {
+            bool is_unsigned = (op == 3 || op == 4);
+            bool is_min = (op == 2 || op == 4);
+            if (!has) { acc = val; has = true; continue; }
+            bool take;
+            if (is_unsigned) take = is_min ? (val < acc) : (val > acc);
+            else {
+                int64_t a = vec_sext(acc, esize), b = vec_sext(val, esize);
+                take = is_min ? (b < a) : (b > a);
+            }
+            if (take) acc = val;
+        }
+    }
+    unsigned dbits = (op >= 5) ? esize * 2 : esize;
+    c->v[rd] = acc & vec_elem_mask(dbits);
+    c->vhi[rd] = 0;
+}
+
 inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }
 inline uint64_t trunc_sf(uint64_t v, int sf) { return sf ? v : (v & 0xFFFFFFFFULL); }
 inline int64_t sext_sf(uint64_t v, int sf) {

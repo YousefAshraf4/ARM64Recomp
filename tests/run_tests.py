@@ -432,6 +432,19 @@ def build_libso() -> bytes:
     put(0x1308, 0x0E043C46)              # umov w6, v2.s[0]
     put(0x130C, 0x0E043C67)              # umov w7, v3.s[0]
     put(0x1310, RET)
+    # vec_across at 0x1320: addv, smaxv, uminv, saddlv, uaddlv
+    put(0x1320, 0x4E040C00)              # dup v0.4s, w0
+    put(0x1324, 0x4EB1B801)              # addv s1, v0.4s
+    put(0x1328, 0x4EB0A802)              # smaxv s2, v0.4s
+    put(0x132C, 0x6EB1A803)              # uminv s3, v0.4s
+    put(0x1330, 0x4EB03804)              # saddlv d4, v0.4s
+    put(0x1334, 0x6EB03805)              # uaddlv d5, v0.4s
+    put(0x1338, 0x0E043C26)              # umov w6, v1.s[0]
+    put(0x133C, 0x0E043C47)              # umov w7, v2.s[0]
+    put(0x1340, 0x0E043C68)              # umov w8, v3.s[0]
+    put(0x1344, 0x4E083C89)              # umov x9, v4.d[0]
+    put(0x1348, 0x4E083CAA)              # umov x10, v5.d[0]
+    put(0x134C, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -477,6 +490,7 @@ def build_libso() -> bytes:
     i_vfp = dstr("vec_fp")
     i_vldstm = dstr("ldst_multi")
     i_vshift2 = dstr("vec_shift2")
+    i_vacross = dstr("vec_across")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -508,6 +522,7 @@ def build_libso() -> bytes:
     dynsym += sym(i_vfp, 0x12, 1, 0x1280, 0x3C)
     dynsym += sym(i_vldstm, 0x12, 1, 0x12C0, 0x14)
     dynsym += sym(i_vshift2, 0x12, 1, 0x12E0, 0x34)
+    dynsym += sym(i_vacross, 0x12, 1, 0x1320, 0x30)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -943,6 +958,19 @@ int main() {
         CHECK(c.v[2] == 0x0000000100000001ULL && c.vhi[2] == 0x0000000100000001ULL);
     }
     {
+        // across-vector reductions
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[0] = 0xFFFFFFFCULL;  // -4 in each 32-bit lane
+        arm64recomp::call_function(&c, 0x1320);
+        CHECK(c.unsupported == 0);
+        CHECK((uint32_t)c.x[6] == 0xFFFFFFF0u);  // addv: 4 * -4
+        CHECK((uint32_t)c.x[7] == 0xFFFFFFFCu);  // smaxv: max = -4
+        CHECK((uint32_t)c.x[8] == 0xFFFFFFFCu);  // uminv: min unsigned = 0xFFFFFFFC
+        CHECK(c.x[9] == 0xFFFFFFFFFFFFFFF0ULL);  // saddlv: -16 in 64 bits
+        CHECK(c.x[10] == 0x00000003FFFFFFF0ULL); // uaddlv: 4 * 0xFFFFFFFC
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -1116,6 +1144,10 @@ def main() -> int:
                  "sshll v4.2d, v0.2s, #2", "ushll v5.2d, v0.2s, #1",
                  "sshll2 v6.2d, v0.4s, #0", "umov x3, v4.d[0]", "umov x5, v6.d[1]"]:
         assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_across")
+    for line in ["addv s1, v0.4s", "smaxv s2, v0.4s", "uminv s3, v0.4s",
+                 "saddlv d4, v0.4s", "uaddlv d5, v0.4s"]:
+        assert line in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -1129,7 +1161,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 24 functions" in r.stdout, r.stdout
+    assert "Recompiled 25 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"

@@ -188,7 +188,8 @@ with writeback); `DUP` (general and element), `INS` (general), `UMOV`;
 two-register misc (`NOT`/`CNT`/`REV64`/`REV32`/`REV16`/`CLS`/`CLZ`/`ABS`/
 `NEG` and compares with zero), shifts by immediate (`SHL`/`SSHR`/`USHR`),
 variable shifts (`SSHL`/`USHL`), long shifts (`SSHLL`/`USHLL`/`SSHLL2`/
-`USHLL2`, covers `SXTL`/`UXTL`), vector floating point (`FADD`/`FSUB`/`FMUL`/
+`USHLL2`, covers `SXTL`/`UXTL`), across-vector reductions (`ADDV`/`SMAXV`/
+`SMINV`/`UMAXV`/`UMINV`/`SADDLV`/`UADDLV`), vector floating point (`FADD`/`FSUB`/`FMUL`/
 `FDIV`/`FMLA`/`FMLS`, `FCMEQ`/`FCMGE`/`FCMGT`, `FABS`/`FNEG`/`FSQRT`/
 `FCVTZS`/`FCVTZU`).
 
@@ -205,8 +206,8 @@ Generated code is emitted as straight-line C++ with `goto` for internal
 branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
-Not supported yet: several NEON/SIMD instructions (across-vector reductions,
-permutes such as `ZIP`/`UZP`/`TRN`, narrowing shifts, half-precision 16-bit
+Not supported yet: several NEON/SIMD instructions (permutes such as
+`ZIP`/`UZP`/`TRN`, pairwise ops, narrowing shifts, half-precision 16-bit
 floating point), pointer authentication, and some system instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
