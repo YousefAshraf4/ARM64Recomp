@@ -781,8 +781,16 @@ inline bool default_import(Context& c, const char* name) {
         uint64_t p = c.x[0], size = c.x[1];
         if (!p || !size) { c.x[0] = p && !size ? p : alloc(size); return true; }
         uint64_t np = alloc(size);
-        // Copy until a zero double-word run; exact old size is unknown.
-        for (uint64_t i = 0; i < size; i += 8) c.write(np + i, c.read(p + i, 8), 8);
+        // Copy in page-sized chunks; the old allocation size is unknown.
+        uint64_t i = 0;
+        while (i < size) {
+            uint64_t cur = p + i;
+            unsigned off = (unsigned)(cur & 0xFFF);
+            uint64_t chunk = size - i;
+            if (chunk > 4096u - off) chunk = 4096u - off;
+            std::memcpy(c.page(np + i) + off, c.page(p + i) + off, (size_t)chunk);
+            i += chunk;
+        }
         c.x[0] = np;
         return true;
     }
