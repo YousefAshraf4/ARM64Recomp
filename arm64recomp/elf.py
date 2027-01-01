@@ -110,6 +110,8 @@ class Elf64:
                 self.segments.append(Segment(p_type, p_flags, p_offset, p_vaddr,
                                              p_filesz, p_memsz, seg))
 
+        self.segments.sort(key=lambda s: s.vaddr)
+
         # Section headers
         raw_sections = []
         for i in range(e_shnum):
@@ -437,9 +439,14 @@ class Elf64:
         return struct.unpack("<I", self.read(vaddr, 4))[0]
 
     def segment_for(self, vaddr: int) -> Segment | None:
-        for seg in self.segments:
-            if seg.vaddr <= vaddr < seg.vaddr + seg.memsz:
-                return seg
+        import bisect
+        starts = [s.vaddr for s in self.segments]
+        idx = bisect.bisect_right(starts, vaddr) - 1
+        if idx < 0:
+            return None
+        seg = self.segments[idx]
+        if seg.vaddr <= vaddr < seg.vaddr + seg.memsz:
+            return seg
         return None
 
     def is_exec(self, vaddr: int) -> bool:
