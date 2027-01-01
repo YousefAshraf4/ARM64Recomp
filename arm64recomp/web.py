@@ -175,7 +175,7 @@ def _apk_dex(path: Path, opts: dict) -> str:
 
 
 def _elf_libinfo(path: Path, opts: dict) -> str:
-    elf = Elf64.from_file(str(path))
+    elf = _elf_cached(path)
     out: list[str] = []
     out.append(f"File:      {path.name}")
     out.append(f"Type:      {'shared library' if elf.is_dll else 'executable'} (ELF64, AArch64)")
@@ -208,10 +208,26 @@ def _elf_libinfo(path: Path, opts: dict) -> str:
     return "\n".join(out)
 
 
-import threading as _threading
-
+_elf_cache: dict[str, tuple[float, Elf64]] = {}
 _elf_analysis_cache: dict[str, tuple[float, object]] = {}
-_elf_analysis_lock = _threading.Lock()
+_elf_cache_lock = threading.Lock()
+
+
+def _elf_cached(path: Path) -> Elf64:
+    key = str(path.resolve())
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    with _elf_cache_lock:
+        cached = _elf_cache.get(key)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+    elf = Elf64.from_file(str(path))
+    with _elf_cache_lock:
+        _elf_cache[key] = (mtime, elf)
+    return elf
+
 
 def _elf_analyze(path: Path):
     key = str(path.resolve())
@@ -219,13 +235,12 @@ def _elf_analyze(path: Path):
         mtime = path.stat().st_mtime
     except OSError:
         mtime = 0.0
-    with _elf_analysis_lock:
+    with _elf_cache_lock:
         cached = _elf_analysis_cache.get(key)
         if cached is not None and cached[0] == mtime:
             return cached[1]
-    elf = Elf64.from_file(str(path))
-    an = analyze(elf)
-    with _elf_analysis_lock:
+    an = analyze(_elf_cached(path))
+    with _elf_cache_lock:
         _elf_analysis_cache[key] = (mtime, an)
     return an
 
@@ -257,6 +272,7 @@ def _elf_disasm(path: Path, opts: dict) -> str:
     if start not in (None, ""):
         start_addr = int(str(start), 0)
         n = int(count) if count not in (None, "") else 32
+        elf = _elf_cached(path)
         for k in range(n):
             addr = start_addr + k * 4
             word = elf.read32(addr)
@@ -270,7 +286,7 @@ def _elf_disasm(path: Path, opts: dict) -> str:
 def _elf_recompile(path: Path, opts: dict, source_name: str | None = None) -> tuple[str, list[dict]]:
     stem = Path(source_name or path.name).stem or "recompiled"
     an = _elf_analyze(path)
-    elf = Elf64.from_file(str(path))
+    elf = an.elf
     if not an.functions:
         raise ValueError("No functions found in this ELF.")
     no_image = bool(opts.get("no_image"))

@@ -55,6 +55,20 @@ class Analysis:
             return fn
         return None
 
+    def _name_lookup(self) -> tuple[dict[str, Function], list[tuple[str, Function]]]:
+        cached = getattr(self, "_name_lookup_cache", None)
+        if cached is None:
+            exact: dict[str, Function] = {}
+            partial: list[tuple[str, Function]] = []
+            for fn in self.sorted_functions():
+                low = fn.name.lower()
+                if low and low not in exact:
+                    exact[low] = fn
+                partial.append((low, fn))
+            cached = (exact, partial)
+            self._name_lookup_cache = cached
+        return cached
+
     def find_function(self, spec: str) -> Function | None:
         if spec.startswith("0x") or spec.startswith("0X"):
             try:
@@ -63,12 +77,12 @@ class Analysis:
                 return None
             return self.functions.get(addr) or self.function_at(addr)
         low = spec.lower()
-        ordered = self.sorted_functions()
-        for fn in ordered:
-            if fn.name.lower() == low:
-                return fn
-        for fn in ordered:
-            if low in fn.name.lower():
+        exact, partial = self._name_lookup()
+        found = exact.get(low)
+        if found is not None:
+            return found
+        for lname, fn in partial:
+            if low in lname:
                 return fn
         return None
 
