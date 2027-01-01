@@ -1878,6 +1878,18 @@ int main() {
         c.x[0] = 0x63340; c.x[1] = 0x63380; c.x[2] = 0;
         CHECK(a64::default_import(c, "strtoll") && c.x[0] == (uint64_t)-31);
         CHECK(c.read(0x63380, 8) == 0x63340 + std::strlen(hex));
+        const char* oct = "0x20";
+        for (size_t i = 0; i <= std::strlen(oct); ++i) c.write8(0x63360 + i, (uint8_t)oct[i]);
+        c.x[0] = 0x63360; c.x[1] = 0x63390; c.x[2] = 0;
+        CHECK(a64::default_import(c, "strtol") && c.x[0] == 32);
+        CHECK(c.read(0x63390, 8) == 0x63360 + std::strlen(oct));
+        const char sa[4] = {'a', 0, 'x', 0};
+        const char sb[4] = {'a', 0, 'y', 0};
+        for (size_t i = 0; i < 4; ++i) { c.write8(0x63400 + i, (uint8_t)sa[i]); c.write8(0x63410 + i, (uint8_t)sb[i]); }
+        c.x[0] = 0x63400; c.x[1] = 0x63410;
+        CHECK(a64::default_import(c, "strcmp") && c.x[0] == 0);
+        c.x[0] = 0x63400; c.x[1] = 0x63410; c.x[2] = 4;
+        CHECK(a64::default_import(c, "strncmp") && c.x[0] == 0);
     }
     {
         // cross-page and misaligned copies

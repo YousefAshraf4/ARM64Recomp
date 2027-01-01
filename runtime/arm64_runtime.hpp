@@ -597,6 +597,7 @@ inline bool default_import(Context& c, const char* name) {
                     uint8_t xb = (uint8_t)(x >> (8 * k));
                     uint8_t yb = (uint8_t)(y >> (8 * k));
                     if (xb != yb) { res = (int)xb - (int)yb; break; }
+                    if (!xb) break;
                 }
                 break;
             }
@@ -783,6 +784,7 @@ inline bool default_import(Context& c, const char* name) {
                 for (unsigned k = 0; k < 8; ++k) {
                     uint8_t xb = (uint8_t)(x >> (8 * k)), yb = (uint8_t)(y >> (8 * k));
                     if (xb != yb) { res = (int)xb - (int)yb; break; }
+                    if (!xb) break;
                 }
                 break;
             }
@@ -884,18 +886,40 @@ inline bool default_import(Context& c, const char* name) {
     }
     if ((name[0] == 'a' && eq("atoi")) || (name[0] == 'a' && eq("atol")) || (name[0] == 's' && eq("strtol"))) {
         std::string s = read_str(c.x[0], 256);
-        long long v = 0;
-        bool neg = false;
+        bool is_strtol = (name[0] == 's' && eq("strtol"));
+        unsigned base = 10;
         size_t i = 0;
         while (i < s.size() && std::isspace((unsigned char)s[i])) ++i;
+        bool neg = false;
         if (i < s.size() && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; ++i; }
-        for (; i < s.size() && std::isdigit((unsigned char)s[i]); ++i) v = v * 10 + (s[i] - '0');
-        if (neg) v = -v;
-        if ((name[0] == 's' && eq("strtol"))) {
-            if (c.x[1]) c.write(c.x[1], c.x[0] + i, 8);
-            c.x[0] = (uint64_t)v;
+        if (is_strtol) {
+            base = (unsigned)c.x[2];
+            if (base == 0) {
+                if (i + 1 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) base = 16;
+                else if (i < s.size() && s[i] == '0') base = 8;
+                else base = 10;
+            }
+            if (base < 2 || base > 36) base = 10;
+            if (base == 16 && i + 1 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) i += 2;
+        }
+        size_t digits_start = i;
+        unsigned long long v = 0;
+        for (; i < s.size(); ++i) {
+            char ch = s[i];
+            int d = -1;
+            if (ch >= '0' && ch <= '9') d = ch - '0';
+            else if (ch >= 'a' && ch <= 'z') d = ch - 'a' + 10;
+            else if (ch >= 'A' && ch <= 'Z') d = ch - 'A' + 10;
+            if (d < 0 || (unsigned)d >= base) break;
+            v = v * base + (unsigned)d;
+        }
+        long long sv = neg ? -(long long)v : (long long)v;
+        if (is_strtol) {
+            uint64_t end = i > digits_start ? c.x[0] + (uint64_t)i : c.x[0];
+            if (c.x[1]) c.write(c.x[1], end, 8);
+            c.x[0] = (uint64_t)sv;
         } else {
-            c.x[0] = (name[0] == 'a' && eq("atoi")) ? (uint64_t)(int64_t)(int32_t)v : (uint64_t)v;
+            c.x[0] = (name[0] == 'a' && eq("atoi")) ? (uint64_t)(int64_t)(int32_t)sv : (uint64_t)sv;
         }
         return true;
     }
