@@ -72,6 +72,7 @@ def analyze(elf: Elf64) -> Analysis:
     names: dict[int, str] = {}
     sizes: dict[int, int] = {}
     seeds: list[int] = []
+    seed_set: set[int] = set()
 
     def add_seed(addr: int, name: str = "", size: int = 0) -> None:
         if not elf.is_code_address(addr):
@@ -80,7 +81,8 @@ def analyze(elf: Elf64) -> Analysis:
             names[addr] = name
         if size:
             sizes[addr] = max(sizes.get(addr, 0), size)
-        if addr not in seeds:
+        if addr not in seed_set:
+            seed_set.add(addr)
             seeds.append(addr)
 
     for sym in elf.func_symbols():
