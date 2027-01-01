@@ -440,7 +440,10 @@ class Elf64:
 
     def segment_for(self, vaddr: int) -> Segment | None:
         import bisect
-        starts = [s.vaddr for s in self.segments]
+        starts = getattr(self, "_segment_starts", None)
+        if starts is None:
+            starts = [s.vaddr for s in self.segments]
+            self._segment_starts = starts
         idx = bisect.bisect_right(starts, vaddr) - 1
         if idx < 0:
             return None
