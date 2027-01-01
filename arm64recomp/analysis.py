@@ -35,7 +35,11 @@ class Analysis:
     functions: dict[int, Function]
 
     def sorted_functions(self) -> list[Function]:
-        return [self.functions[k] for k in sorted(self.functions)]
+        cached = getattr(self, "_sorted_functions", None)
+        if cached is None:
+            cached = [self.functions[k] for k in sorted(self.functions)]
+            self._sorted_functions = cached
+        return cached
 
     def function_at(self, addr: int) -> Function | None:
         import bisect
