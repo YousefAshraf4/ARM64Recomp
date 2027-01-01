@@ -346,6 +346,26 @@ def cmd_web(args) -> int:
     return serve(args.host, args.port)
 
 
+def cmd_doctor(args) -> int:
+    import shutil
+    import subprocess
+    import sys
+
+    print(f"Python: {sys.version.split()[0]}")
+    for tool in ("g++", "clang++", "cl"):
+        path = shutil.which(tool)
+        if path:
+            try:
+                result = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=5)
+                first = (result.stdout or result.stderr).splitlines()[0] if (result.stdout or result.stderr) else ""
+                print(f"{tool}: {path} {first}")
+            except Exception as e:
+                print(f"{tool}: {path} ({e})")
+        else:
+            print(f"{tool}: not found")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="arm64recomp",
                                 description="Reverse engineering and native recompilation for Android APKs (ARM64).")
@@ -418,6 +438,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8080, help="port to listen on (default 8080)")
     sp.add_argument("--no-open", action="store_true", help="do not open a browser window")
     sp.set_defaults(handler=cmd_web)
+
+    sp = sub.add_parser("doctor", help="check Python and C++ compiler setup")
+    sp.set_defaults(handler=cmd_doctor)
     return p
 
 
