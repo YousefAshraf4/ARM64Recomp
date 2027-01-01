@@ -580,8 +580,25 @@ inline bool default_import(Context& c, const char* name) {
         uint64_t dst = c.x[0], src = c.x[1];
         bool is_strncpy = (name[0] == 's' && eq("strncpy"));
         uint64_t limit = is_strncpy ? c.x[2] : (1ULL << 24);
-        uint64_t len = 0;
-        while (len < limit && c.read8(src + len)) ++len;
+        auto str_len8 = [&](uint64_t a, uint64_t lim) -> uint64_t {
+            uint64_t n = 0;
+            while (n + 8 <= lim) {
+                uint64_t w = c.read(a + n, 8);
+                uint64_t zero = w - 0x0101010101010101ULL;
+                zero &= ~w;
+                zero &= 0x8080808080808080ULL;
+                if (zero) {
+                    for (unsigned k = 0; k < 8 && n + k < lim; ++k) {
+                        if (((w >> (8 * k)) & 0xFF) == 0) return n + k;
+                    }
+                    return n + 8;
+                }
+                n += 8;
+            }
+            while (n < lim && c.read8(a + n)) ++n;
+            return n;
+        };
+        uint64_t len = str_len8(src, limit);
         if (len < limit) ++len; // include terminating NUL for strcpy/strncpy
         uint64_t i = 0;
         while (i < len) {
@@ -729,7 +746,25 @@ inline bool default_import(Context& c, const char* name) {
     };
     if ((name[0] == 's' && eq("strnlen"))) {
         uint64_t a = c.x[0], lim = c.x[1], n = 0;
-        while (n < lim && c.read8(a + n)) ++n;
+        auto str_len8 = [&](uint64_t addr, uint64_t limit) -> uint64_t {
+            uint64_t i = 0;
+            while (i + 8 <= limit) {
+                uint64_t w = c.read(addr + i, 8);
+                uint64_t zero = w - 0x0101010101010101ULL;
+                zero &= ~w;
+                zero &= 0x8080808080808080ULL;
+                if (zero) {
+                    for (unsigned k = 0; k < 8 && i + k < limit; ++k) {
+                        if (((w >> (8 * k)) & 0xFF) == 0) return i + k;
+                    }
+                    return i + 8;
+                }
+                i += 8;
+            }
+            while (i < limit && c.read8(addr + i)) ++i;
+            return i;
+        };
+        n = str_len8(a, lim);
         c.x[0] = n;
         return true;
     }
@@ -746,10 +781,26 @@ inline bool default_import(Context& c, const char* name) {
     }
     if ((name[0] == 's' && eq("strcat"))) {
         uint64_t dst = c.x[0], src = c.x[1];
-        uint64_t dlen = 0;
-        while (dlen < (1ULL << 24) && c.read8(dst + dlen)) ++dlen;
-        uint64_t slen = 0;
-        while (slen < (1ULL << 24) && c.read8(src + slen)) ++slen;
+        auto str_len8 = [&](uint64_t addr, uint64_t limit) -> uint64_t {
+            uint64_t i = 0;
+            while (i + 8 <= limit) {
+                uint64_t w = c.read(addr + i, 8);
+                uint64_t zero = w - 0x0101010101010101ULL;
+                zero &= ~w;
+                zero &= 0x8080808080808080ULL;
+                if (zero) {
+                    for (unsigned k = 0; k < 8 && i + k < limit; ++k) {
+                        if (((w >> (8 * k)) & 0xFF) == 0) return i + k;
+                    }
+                    return i + 8;
+                }
+                i += 8;
+            }
+            while (i < limit && c.read8(addr + i)) ++i;
+            return i;
+        };
+        uint64_t dlen = str_len8(dst, 1ULL << 24);
+        uint64_t slen = str_len8(src, 1ULL << 24);
         ++slen; // include terminating NUL
         uint64_t i = 0;
         while (i < slen) {
@@ -825,12 +876,34 @@ inline bool default_import(Context& c, const char* name) {
     if ((name[0] == 's' && eq("strdup")) || (name[0] == 's' && eq("strndup"))) {
         uint64_t src = c.x[0];
         uint64_t lim = (name[0] == 's' && eq("strdup")) ? (1ULL << 24) : c.x[1];
+        auto str_len8 = [&](uint64_t addr, uint64_t limit) -> uint64_t {
+            uint64_t i = 0;
+            while (i + 8 <= limit) {
+                uint64_t w = c.read(addr + i, 8);
+                uint64_t zero = w - 0x0101010101010101ULL;
+                zero &= ~w;
+                zero &= 0x8080808080808080ULL;
+                if (zero) {
+                    for (unsigned k = 0; k < 8 && i + k < limit; ++k) {
+                        if (((w >> (8 * k)) & 0xFF) == 0) return i + k;
+                    }
+                    return i + 8;
+                }
+                i += 8;
+            }
+            while (i < limit && c.read8(addr + i)) ++i;
+            return i;
+        };
+        uint64_t len = str_len8(src, lim);
         std::string s;
-        for (uint64_t i = 0; i < lim; ++i) {
-            uint8_t ch = c.read8(src + i);
-            if (!ch) break;
-            s.push_back((char)ch);
+        s.reserve(len);
+        uint64_t i = 0;
+        while (i + 8 <= len) {
+            uint64_t w = c.read(src + i, 8);
+            for (unsigned k = 0; k < 8; ++k) s.push_back((char)(w >> (8 * k)));
+            i += 8;
         }
+        while (i < len) s.push_back((char)c.read8(src + i++));
         c.x[0] = cstr_ptr(s);
         return true;
     }
