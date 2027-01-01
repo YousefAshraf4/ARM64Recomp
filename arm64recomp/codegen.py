@@ -28,6 +28,7 @@ VEC_SATNARROW_OP = {"sqxtn": 0, "uqxtn": 1, "sqxtun": 2}
 VEC_FP_PAIR_OP = {"faddp": 0, "fmaxp": 1, "fmaxnmp": 2, "fminp": 3, "fminnmp": 4}
 VEC_FP_ACROSS_OP = {"fmaxv": 0, "fmaxnmv": 1, "fminv": 2, "fminnmv": 3}
 VEC_HALVE_OP = {"shadd": 0, "uhadd": 1, "srhadd": 2, "urhadd": 3, "shsub": 4, "uhsub": 5}
+VEC_NARROW_HIGH_OP = {"addhn": 0, "raddhn": 1, "subhn": 2, "rsubhn": 3}
 VEC_PAIRLONG_OP = {"saddlp": 0, "uaddlp": 1, "sadalp": 2, "uadalp": 3}
 VEC_IMM_OP = {"movi": 0, "mvni": 1, "orr_imm": 2, "bic_imm": 3}
 VEC_FP_OP = {"fadd": 0, "fsub": 1, "fmul": 2, "fdiv": 3, "fmla": 4, "fmls": 5}
@@ -294,6 +295,13 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         go(next_pc)
         return
 
+    if k == "crc32":
+        castagnoli = "true" if ins.option else "false"
+        out.append(f"uint64_t r = a64::crc32_op((uint32_t){rg(ins.rn)}, {rg(ins.rm)}, {ins.imm}, {castagnoli});")
+        out.append(rs(ins.rd, "r"))
+        go(next_pc)
+        return
+
     if k in SHIFT_OP:
         out.append(f"uint64_t r = a64::shift_val({rg(ins.rn)}, {SHIFT_OP[k]}, (unsigned){rg(ins.rm)}, {ins.sf});")
         out.append(rs(ins.rd, "r"))
@@ -451,6 +459,18 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         out.append(f"a64::vec_ext(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {ins.imm});")
         go(next_pc)
         return
+    if k == "vec_dot":
+        q = "true" if ins.option else "false"
+        signed = "true" if ins.name == "sdot" else "false"
+        out.append(f"a64::vec_dot(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {signed});")
+        go(next_pc)
+        return
+    if k == "vec_tbl":
+        q = "true" if ins.option else "false"
+        is_tbx = "true" if ins.name == "tbx" else "false"
+        out.append(f"a64::vec_tbl(c, {ins.rd}, {ins.rn}, {ins.rm}, {q}, {ins.nregs}, {is_tbx});")
+        go(next_pc)
+        return
     if k == "vec_lane":
         q = "true" if ins.option else "false"
         is_load = "true" if ins.name == "ld1" else "false"
@@ -532,6 +552,9 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
             out.append(f"a64::vec_dup_lane(c, {ins.rd}, {ins.rn}, {ins.size}, {ins.imm}, {q});")
         elif ins.name == "ins":
             out.append(f"a64::vec_ins_gpr(c, {ins.rd}, {rg(ins.rn)}, {ins.size}, {ins.imm});")
+        elif ins.name == "smov":
+            out.append(f"uint64_t r = a64::vec_get_lane_signed(c, {ins.rn}, {ins.size}, {ins.imm});")
+            out.append(rs(ins.rd, f"a64::trunc_sf(r, {ins.sf})"))
         else:
             out.append(f"uint64_t r = a64::vec_get_lane(c, {ins.rn}, {ins.size}, {ins.imm});")
             out.append(rs(ins.rd, f"a64::trunc_sf(r, {ins.sf})"))
@@ -660,11 +683,32 @@ def emit_insn(fn: Function, ins: Insn, next_pc: int, out: list[str],
         out.append(f"a64::vec_pair_long(c, {ins.rd}, {ins.rn}, {ins.size}, {q}, {VEC_PAIRLONG_OP[ins.name]});")
         go(next_pc)
         return
+    if k == "vec_narrow_high":
+        q = "true" if ins.option else "false"
+        out.append(f"a64::vec_narrow_high(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {VEC_NARROW_HIGH_OP[ins.name]});")
+        go(next_pc)
+        return
+    if k == "vec_qdmulh":
+        q = "true" if ins.option else "false"
+        rnd = "true" if ins.name == "sqrdmulh" else "false"
+        out.append(f"a64::vec_qdmulh(c, {ins.rd}, {ins.rn}, {ins.rm}, {ins.size}, {q}, {rnd});")
+        go(next_pc)
+        return
     if k == "vec_ldst_multi":
         q = "true" if ins.option else "false"
         is_load = "true" if ins.name.startswith("ld") else "false"
         out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true);")
-        out.append(f"a64::vec_ldst_multi(c, {ins.rd}, addr, {ins.size}, {q}, {ins.nregs}, {is_load});")
+        out.append(f"a64::vec_ldst_multi(c, {ins.rd}, addr, {ins.size}, {q}, {ins.nregs}, {is_load}, {ins.nstruct});")
+        if ins.wback == 2:
+            out.append(f"a64::rset(c, {ins.rn}, addr + {ins.imm}, true);")
+        elif ins.wback == 3:
+            out.append(f"a64::rset(c, {ins.rn}, addr + a64::rget(c, {ins.rm}, false), true);")
+        go(next_pc)
+        return
+    if k == "vec_ldst_rep":
+        q = "true" if ins.option else "false"
+        out.append(f"uint64_t addr = a64::rget(c, {ins.rn}, true);")
+        out.append(f"a64::vec_ldst_rep(c, {ins.rd}, addr, {ins.size}, {q}, {ins.nregs});")
         if ins.wback == 2:
             out.append(f"a64::rset(c, {ins.rn}, addr + {ins.imm}, true);")
         elif ins.wback == 3:

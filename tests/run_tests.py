@@ -667,6 +667,74 @@ def build_libso() -> bytes:
     put(0x1798, 0x1E6E1016)              # fmov d22, #1.0
     put(0x179C, 0x1E60101B)              # fmov d27, #2.0
     put(0x17A0, RET)
+    # vec_extra at 0x17C0: ADDHN/SUBHN family and SQDMULH/SQRDMULH
+    put(0x17C0, 0x3DC00060)              # ldr q0, [x3]
+    put(0x17C4, 0x3DC00081)              # ldr q1, [x4]
+    put(0x17C8, 0x0E614002)              # addhn v2.4h, v0.4s, v1.4s
+    put(0x17CC, 0x2E614003)              # raddhn v3.4h, v0.4s, v1.4s
+    put(0x17D0, 0x0E616004)              # subhn v4.4h, v0.4s, v1.4s
+    put(0x17D4, 0x2E616005)              # rsubhn v5.4h, v0.4s, v1.4s
+    put(0x17D8, 0x4E614012)              # addhn2 v18.8h, v0.4s, v1.4s
+    put(0x17DC, 0x3DC000AA)              # ldr q10, [x5]
+    put(0x17E0, 0x3DC000CB)              # ldr q11, [x6]
+    put(0x17E4, 0x4EABB54C)              # sqdmulh v12.4s, v10.4s, v11.4s
+    put(0x17E8, 0x6EABB54D)              # sqrdmulh v13.4s, v10.4s, v11.4s
+    put(0x17EC, 0x0EABB54E)              # sqdmulh v14.2s, v10.2s, v11.2s
+    put(0x17F0, 0x2EABB54F)              # sqrdmulh v15.2s, v10.2s, v11.2s
+    put(0x17F4, 0x3C810522)              # str q2, [x9], #16
+    put(0x17F8, 0x3C810523)              # str q3, [x9], #16
+    put(0x17FC, 0x3C810524)              # str q4, [x9], #16
+    put(0x1800, 0x3C810525)              # str q5, [x9], #16
+    put(0x1804, 0x3C81052C)              # str q12, [x9], #16
+    put(0x1808, 0x3C81052D)              # str q13, [x9], #16
+    put(0x180C, 0x3C81052E)              # str q14, [x9], #16
+    put(0x1810, 0x3C81052F)              # str q15, [x9], #16
+    put(0x1814, 0x3C810532)              # str q18, [x9], #16
+    put(0x1818, RET)
+    # crc_ops at 0x1840: CRC32 and CRC32C variants plus CLREX
+    put(0x1840, 0x1AC14043)              # crc32b w3, w2, w1
+    put(0x1844, 0x1AC14444)              # crc32h w4, w2, w1
+    put(0x1848, 0x1AC14845)              # crc32w w5, w2, w1
+    put(0x184C, 0x9AC14C46)              # crc32x w6, w2, x1
+    put(0x1850, 0x1AC15047)              # crc32cb w7, w2, w1
+    put(0x1854, 0x1AC15448)              # crc32ch w8, w2, w1
+    put(0x1858, 0x1AC15849)              # crc32cw w9, w2, w1
+    put(0x185C, 0x9AC15C4A)              # crc32cx w10, w2, x1
+    put(0x1860, 0xD5033F5F)              # clrex
+    put(0x1864, RET)
+    # vec_mem2 at 0x1880: replicate loads, interleaved LD2/3/4 and ST2/ST4, SMOV
+    put(0x1880, 0x4D40C861)              # ld1r {v1.4s}, [x3]
+    put(0x1884, 0x4D60C862)              # ld2r {v2.4s, v3.4s}, [x3]
+    put(0x1888, 0x4D40E884)              # ld3r {v4.4s, v5.4s, v6.4s}, [x4]
+    put(0x188C, 0x4D60E8A7)              # ld4r {v7.4s, v8.4s, v9.4s, v10.4s}, [x5]
+    put(0x1890, 0x4C4088CC)              # ld2 {v12.4s, v13.4s}, [x6]
+    put(0x1894, 0x4C4048EE)              # ld3 {v14.4s, v15.4s, v16.4s}, [x7]
+    put(0x1898, 0x4C400911)              # ld4 {v17.4s, v18.4s, v19.4s, v20.4s}, [x8]
+    put(0x189C, 0x0E032D95)              # smov w21, v12.b[1]
+    put(0x18A0, 0x4E062D96)              # smov x22, v12.h[1]
+    put(0x18A4, 0x4E0C2D97)              # smov x23, v12.s[1]
+    put(0x18A8, 0x3C810521)              # str q1, [x9], #16
+    put(0x18AC, 0x3C810522)              # str q2, [x9], #16
+    put(0x18B0, 0x3C810523)              # str q3, [x9], #16
+    put(0x18B4, 0x3C810524)              # str q4, [x9], #16
+    put(0x18B8, 0x3C810526)              # str q6, [x9], #16
+    put(0x18BC, 0x3C810527)              # str q7, [x9], #16
+    put(0x18C0, 0x3C81052A)              # str q10, [x9], #16
+    put(0x18C4, 0x4C00894C)              # st2 {v12.4s, v13.4s}, [x10]
+    put(0x18C8, 0x3C8105AE)              # str q14, [x13], #16
+    put(0x18CC, 0x3C8105AF)              # str q15, [x13], #16
+    put(0x18D0, 0x3C8105B0)              # str q16, [x13], #16
+    put(0x18D4, 0x4C0009D1)              # st4 {v17.4s, v18.4s, v19.4s, v20.4s}, [x14]
+    put(0x18D8, 0x3C8105F1)              # str q17, [x15], #16
+    put(0x18DC, 0x3C8105F4)              # str q20, [x15], #16
+    put(0x18E0, RET)
+    # tbl_ops at 0x1900: TBL single register (8b) and TBX four registers (16b)
+    put(0x1900, 0x0E020020)              # tbl v0.8b, {v1.16b}, v2.8b
+    put(0x1904, 0x4E077068)              # tbx v8.16b, {v3.16b, v4.16b, v5.16b, v6.16b}, v7.16b
+    put(0x1908, RET)
+    # dot_ops at 0x1910
+    put(0x1910, 0x0E029420)              # sdot v0.2s, v1.8b, v2.8b
+    put(0x1914, RET)
     text = bytes(code)
 
     dynstr = b"\x00"
@@ -722,6 +790,11 @@ def build_libso() -> bytes:
     i_vhalve = dstr("vec_halve")
     i_vpair = dstr("vec_pairlong")
     i_fpimm = dstr("fp_imm")
+    i_vextra = dstr("vec_extra")
+    i_crc = dstr("crc_ops")
+    i_vmem2 = dstr("vec_mem2")
+    i_tbl = dstr("tbl_ops")
+    i_dot = dstr("dot_ops")
     dynstr = bytes(blob)
 
     def sym(name_idx: int, info: int, shndx: int, value: int, size: int) -> bytes:
@@ -763,6 +836,11 @@ def build_libso() -> bytes:
     dynsym += sym(i_vhalve, 0x12, 1, 0x1680, 0x50)
     dynsym += sym(i_vpair, 0x12, 1, 0x1700, 0x48)
     dynsym += sym(i_fpimm, 0x12, 1, 0x1780, 0x24)
+    dynsym += sym(i_vextra, 0x12, 1, 0x17C0, 0x5C)
+    dynsym += sym(i_crc, 0x12, 1, 0x1840, 0x28)
+    dynsym += sym(i_vmem2, 0x12, 1, 0x1880, 0x64)
+    dynsym += sym(i_tbl, 0x12, 1, 0x1900, 0x0C)
+    dynsym += sym(i_dot, 0x12, 1, 0x1910, 0x08)
     dynsym = bytes(dynsym)
 
     dynamic = struct.pack("<qQqQqQ", 1, i_libc, 14, i_soname, 0, 0)
@@ -1522,6 +1600,175 @@ int main() {
         CHECK(c.v[27] == 0x4000000000000000ULL);  // fmov d, #imm
     }
     {
+        // narrowing add/sub high half and saturating doubling multiply high
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        // q0 = {0x8000, 0x20000, 0x18000, 0x20000}
+        c.write(0x38000, 0x0002000000008000ULL, 8);
+        c.write(0x38008, 0x0002000000018000ULL, 8);
+        // q1 = {0, 0x10000, 0x8000, 0x8000}
+        c.write(0x38010, 0x0001000000000000ULL, 8);
+        c.write(0x38018, 0x0000800000008000ULL, 8);
+        // q10 = {0x40000000, 0x80000000, 0x40000000, 0xC0000000}
+        c.write(0x38020, 0x8000000040000000ULL, 8);
+        c.write(0x38028, 0xC000000040000000ULL, 8);
+        // q11 = {0x40000000, 0x80000000, 3, 3}
+        c.write(0x38030, 0x8000000040000000ULL, 8);
+        c.write(0x38038, 0x0000000300000003ULL, 8);
+        c.v[18] = 0x1122334455667788ULL;
+        c.vhi[18] = 0xAAAAAAAAAAAAAAAAULL;
+        c.x[3] = 0x38000; c.x[4] = 0x38010; c.x[5] = 0x38020;
+        c.x[6] = 0x38030; c.x[9] = 0x39000;
+        arm64recomp::call_function(&c, 0x17C0);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x39000, 8) == 0x0002000200030000ULL);
+        CHECK(c.read(0x39008, 8) == 0ULL);  // addhn
+        CHECK(c.read(0x39010, 8) == 0x0003000200030001ULL);
+        CHECK(c.read(0x39018, 8) == 0ULL);  // raddhn
+        CHECK(c.read(0x39020, 8) == 0x0001000100010000ULL);
+        CHECK(c.read(0x39028, 8) == 0ULL);  // subhn
+        CHECK(c.read(0x39030, 8) == 0x0002000100010001ULL);
+        CHECK(c.read(0x39038, 8) == 0ULL);  // rsubhn
+        CHECK(c.read(0x39040, 8) == 0x7FFFFFFF20000000ULL);
+        CHECK(c.read(0x39048, 8) == 0xFFFFFFFE00000001ULL);  // sqdmulh 4s
+        CHECK(c.read(0x39050, 8) == 0x7FFFFFFF20000000ULL);
+        CHECK(c.read(0x39058, 8) == 0xFFFFFFFF00000002ULL);  // sqrdmulh 4s
+        CHECK(c.read(0x39060, 8) == 0x7FFFFFFF20000000ULL);
+        CHECK(c.read(0x39068, 8) == 0ULL);  // sqdmulh 2s
+        CHECK(c.read(0x39070, 8) == 0x7FFFFFFF20000000ULL);
+        CHECK(c.read(0x39078, 8) == 0ULL);  // sqrdmulh 2s
+        CHECK(c.v[18] == 0x1122334455667788ULL);
+        CHECK(c.read(0x39088, 8) == 0x0002000200030000ULL);  // addhn2 high half
+    }
+    {
+        // CRC32/CRC32C variants and CLREX
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.x[1] = 0x3132333435363738ULL;
+        c.x[2] = 0xFFFFFFFFULL;
+        arm64recomp::call_function(&c, 0x1840);
+        CHECK(c.unsupported == 0);
+        CHECK(c.x[3] == 0x05FFA8ECULL);   // crc32b
+        CHECK(c.x[4] == 0x1104F4F4ULL);   // crc32h
+        CHECK(c.x[5] == 0x15AF56EEULL);   // crc32w
+        CHECK(c.x[6] == 0xFF1940B0ULL);   // crc32x
+        CHECK(c.x[7] == 0x17B8BDD0ULL);   // crc32cb
+        CHECK(c.x[8] == 0x37ED744CULL);   // crc32ch
+        CHECK(c.x[9] == 0xB6188E83ULL);   // crc32cw
+        CHECK(c.x[10] == 0xFF0862F8ULL);  // crc32cx
+    }
+    {
+        // replicate loads, interleaved LD2/3/4 and ST2/ST4, SMOV
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        c.write(0x40000, 0xFFFFFFF60000000AULL, 8);  // {10, -10}
+        c.write(0x40008, 0x0000000200000001ULL, 8);
+        c.write(0x40010, 0x0000000400000003ULL, 8);  // {1,2,3,4}
+        c.write(0x40020, 0x000000140000000AULL, 8);
+        c.write(0x40028, 0x000000280000001EULL, 8);  // {10,20,30,40}
+        // ld2 interleaved input
+        c.write(0x40100, 0x111111118000FF80ULL, 8);
+        c.write(0x40108, 0x22222222FF7F1234ULL, 8);
+        c.write(0x40110, 0x4444444400000003ULL, 8);
+        c.write(0x40118, 0x5555555500000004ULL, 8);
+        // ld3 interleaved input: A={10,11,12,13}, B={20,21,22,23}, C={30,31,32,33}
+        c.write(0x40140, 0x000000140000000AULL, 8);
+        c.write(0x40148, 0x0000000B0000001EULL, 8);
+        c.write(0x40150, 0x0000001F00000015ULL, 8);
+        c.write(0x40158, 0x000000160000000CULL, 8);
+        c.write(0x40160, 0x0000000D00000020ULL, 8);
+        c.write(0x40168, 0x0000002100000017ULL, 8);
+        // ld4 interleaved input: A={1,2,3,4}, B={5,6,7,8}, C={9,10,11,12}, D={13,14,15,16}
+        c.write(0x40180, 0x0000000500000001ULL, 8);
+        c.write(0x40188, 0x0000000D00000009ULL, 8);
+        c.write(0x40190, 0x0000000600000002ULL, 8);
+        c.write(0x40198, 0x0000000E0000000AULL, 8);
+        c.write(0x401A0, 0x0000000700000003ULL, 8);
+        c.write(0x401A8, 0x0000000F0000000BULL, 8);
+        c.write(0x401B0, 0x0000000800000004ULL, 8);
+        c.write(0x401B8, 0x000000100000000CULL, 8);
+        c.x[3] = 0x40000; c.x[4] = 0x40008; c.x[5] = 0x40020;
+        c.x[6] = 0x40100; c.x[7] = 0x40140; c.x[8] = 0x40180;
+        c.x[9] = 0x41000; c.x[10] = 0x41100; c.x[13] = 0x41200;
+        c.x[14] = 0x41300; c.x[15] = 0x41400;
+        arm64recomp::call_function(&c, 0x1880);
+        CHECK(c.unsupported == 0);
+        CHECK(c.read(0x41000, 8) == 0x0000000A0000000AULL);
+        CHECK(c.read(0x41008, 8) == 0x0000000A0000000AULL);  // ld1r
+        CHECK(c.read(0x41010, 8) == 0x0000000A0000000AULL);
+        CHECK(c.read(0x41018, 8) == 0x0000000A0000000AULL);  // ld2r reg 0
+        CHECK(c.read(0x41020, 8) == 0xFFFFFFF6FFFFFFF6ULL);
+        CHECK(c.read(0x41028, 8) == 0xFFFFFFF6FFFFFFF6ULL);  // ld2r reg 1
+        CHECK(c.read(0x41030, 8) == 0x0000000100000001ULL);
+        CHECK(c.read(0x41038, 8) == 0x0000000100000001ULL);  // ld3r reg 0
+        CHECK(c.read(0x41040, 8) == 0x0000000300000003ULL);
+        CHECK(c.read(0x41048, 8) == 0x0000000300000003ULL);  // ld3r reg 2
+        CHECK(c.read(0x41050, 8) == 0x0000000A0000000AULL);
+        CHECK(c.read(0x41058, 8) == 0x0000000A0000000AULL);  // ld4r reg 0
+        CHECK(c.read(0x41060, 8) == 0x0000002800000028ULL);
+        CHECK(c.read(0x41068, 8) == 0x0000002800000028ULL);  // ld4r reg 3
+        // st2 round-trip
+        CHECK(c.read(0x41100, 8) == 0x111111118000FF80ULL);
+        CHECK(c.read(0x41108, 8) == 0x22222222FF7F1234ULL);
+        CHECK(c.read(0x41110, 8) == 0x4444444400000003ULL);
+        CHECK(c.read(0x41118, 8) == 0x5555555500000004ULL);
+        // ld3 deinterleaved registers
+        CHECK(c.read(0x41200, 8) == 0x0000000B0000000AULL);
+        CHECK(c.read(0x41208, 8) == 0x0000000D0000000CULL);
+        CHECK(c.read(0x41210, 8) == 0x0000001500000014ULL);
+        CHECK(c.read(0x41218, 8) == 0x0000001700000016ULL);
+        CHECK(c.read(0x41220, 8) == 0x0000001F0000001EULL);
+        CHECK(c.read(0x41228, 8) == 0x0000002100000020ULL);
+        // st4 round-trip
+        CHECK(c.read(0x41300, 8) == 0x0000000500000001ULL);
+        CHECK(c.read(0x41338, 8) == 0x000000100000000CULL);
+        // ld4 individual registers
+        CHECK(c.read(0x41400, 8) == 0x0000000200000001ULL);
+        CHECK(c.read(0x41408, 8) == 0x0000000400000003ULL);
+        CHECK(c.read(0x41410, 8) == 0x0000000E0000000DULL);
+        CHECK(c.read(0x41418, 8) == 0x000000100000000FULL);
+        // SMOV sign extension
+        CHECK(c.x[21] == 0x00000000FFFFFFFFULL);
+        CHECK(c.x[22] == 0xFFFFFFFFFFFF8000ULL);
+        CHECK(c.x[23] == 0xFFFFFFFFFF7F1234ULL);
+    }
+    {
+        // table lookup TBL/TBX
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        uint64_t t0 = 0, t1 = 0;
+        for (unsigned i = 0; i < 8; ++i) t0 |= (uint64_t)i << (8 * i);
+        for (unsigned i = 0; i < 8; ++i) t1 |= (uint64_t)(i + 8) << (8 * i);
+        c.v[1] = t0; c.vhi[1] = t1;
+        uint64_t idx = 0;
+        idx |= (uint64_t)0   << 0;
+        idx |= (uint64_t)16  << 8;
+        idx |= (uint64_t)5   << 16;
+        idx |= (uint64_t)255 << 24;
+        c.v[2] = idx;
+        arm64recomp::call_function(&c, 0x1900);
+        CHECK(c.unsupported == 0);
+        CHECK((c.v[0] & 0xFF) == 0);
+        CHECK(((c.v[0] >> 8) & 0xFF) == 0);
+        CHECK(((c.v[0] >> 16) & 0xFF) == 5);
+        CHECK(((c.v[0] >> 24) & 0xFF) == 0);
+    }
+    {
+        // dot product
+        a64::Context c;
+        arm64recomp::load_image(&c);
+        uint64_t v1lo = 0, v2lo = 0;
+        uint8_t a[8] = {1,1,1,1,2,2,2,2};
+        uint8_t b[8] = {1,2,3,4,1,2,3,4};
+        for (unsigned i = 0; i < 8; ++i) v1lo |= (uint64_t)a[i] << (8 * i);
+        for (unsigned i = 0; i < 8; ++i) v2lo |= (uint64_t)b[i] << (8 * i);
+        c.v[1] = v1lo; c.v[2] = v2lo;
+        arm64recomp::call_function(&c, 0x1910);
+        CHECK(c.unsupported == 0);
+        CHECK((c.v[0] & 0xFFFFFFFFULL) == 10u);
+        CHECK(((c.v[0] >> 32) & 0xFFFFFFFFULL) == 20u);
+    }
+    {
         // built-in libc/C++ import stubs
         a64::Context c;
         const char* s = "abcd";
@@ -1765,6 +2012,34 @@ def main() -> int:
                  "frintn s23, s26", "fmov d22, #0x3ff0000000000000",
                  "fmov d27, #0x4000000000000000"]:
         assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_extra")
+    for line in ["addhn v2.4h, v0.4s, v1.4s", "raddhn v3.4h, v0.4s, v1.4s",
+                 "subhn v4.4h, v0.4s, v1.4s", "rsubhn v5.4h, v0.4s, v1.4s",
+                 "addhn2 v18.8h, v0.4s, v1.4s",
+                 "sqdmulh v12.4s, v10.4s, v11.4s", "sqrdmulh v13.4s, v10.4s, v11.4s",
+                 "sqdmulh v14.2s, v10.2s, v11.2s", "sqrdmulh v15.2s, v10.2s, v11.2s"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "crc_ops")
+    for line in ["crc32b w3, w2, w1", "crc32h w4, w2, w1", "crc32w w5, w2, w1",
+                 "crc32x w6, w2, x1", "crc32cb w7, w2, w1", "crc32ch w8, w2, w1",
+                 "crc32cw w9, w2, w1", "crc32cx w10, w2, x1", "clrex"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "vec_mem2")
+    for line in ["ld1r {v1.4s}, [x3]", "ld2r {v2.4s, v3.4s}, [x3]",
+                 "ld3r {v4.4s, v5.4s, v6.4s}, [x4]",
+                 "ld4r {v7.4s, v8.4s, v9.4s, v10.4s}, [x5]",
+                 "ld2 {v12.4s, v13.4s}, [x6]",
+                 "ld3 {v14.4s, v15.4s, v16.4s}, [x7]",
+                 "ld4 {v17.4s, v18.4s, v19.4s, v20.4s}, [x8]",
+                 "smov w21, v12.b[1]", "smov x22, v12.h[1]", "smov x23, v12.s[1]",
+                 "st2 {v12.4s, v13.4s}, [x10]",
+                 "st4 {v17.4s, v18.4s, v19.4s, v20.4s}, [x14]"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "tbl_ops")
+    for line in ["tbl v0.8b, { v1.16b }, v2.8b", "tbx v8.16b, { v3.16b, v4.16b, v5.16b, v6.16b }, v7.16b"]:
+        assert line in r.stdout, r.stdout
+    r = cli("disasm", str(so_path), "--func", "dot_ops")
+    assert "sdot v0.2s, v1.8b, v2.8b" in r.stdout, r.stdout
     r = cli("disasm", str(so_path), "--func", "ldst_multi")
     for line in ["ld1 {v0.4s}, [x0]", "ld1 {v1.4s, v2.4s}, [x0], #0x20",
                  "st1 {v1.4s, v2.4s}, [x1], #0x20", "st1 {v0.4s}, [x1], #0x10"]:
@@ -1778,7 +2053,7 @@ def main() -> int:
     out_cpp = gen_dir / "libdemo.cpp"
     r = cli("recompile", str(so_path), "-o", str(out_cpp))
     assert out_cpp.is_file() and (gen_dir / "arm64_runtime.hpp").is_file()
-    assert "Recompiled 34 functions" in r.stdout, r.stdout
+    assert "Recompiled 39 functions" in r.stdout, r.stdout
     assert "Imported functions via PLT: 1" in r.stdout, r.stdout
     gen_text = out_cpp.read_text(encoding="utf-8")
     assert "goto L_1018;" in gen_text, "linear codegen should use goto for internal branches"
@@ -1831,7 +2106,7 @@ def main() -> int:
         fid = up["file"]["id"]
 
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "functions"})
-        assert r["ok"] and "34 functions discovered" in r["output"], r["output"][:300]
+        assert r["ok"] and "39 functions discovered" in r["output"], r["output"][:300]
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "disasm", "func": "sum_to"})
         assert r["ok"] and "add w1, w1, w2" in r["output"], r["output"]
         r = _post_json(web_base + "/api/run", {"id": fid, "op": "libinfo", "symbols": True})

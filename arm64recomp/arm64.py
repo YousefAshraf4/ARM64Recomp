@@ -49,6 +49,7 @@ class Insn:
     target: int = -1       # absolute branch target
     ram: int = 0           # bits [4:0] for W register result (32-bit)
     nregs: int = 1         # register count for LD1/ST1 multiple structures
+    nstruct: int = 1       # structure count for interleaved LD2/LD3/LD4
     ftype: int = 0         # 0 = single (S), 1 = double (D)
     supported: bool = True
     text: str = ""
@@ -313,6 +314,8 @@ def parse_insn(word: int, addr: int) -> Insn:
     if (word & 0xFFC00000) == 0xD5000000:
         if word == 0xD503201F or (word & 0xFFFFF01F) == 0xD503201F:
             return done("nop", "nop")
+        if (word & 0xFFFFF0FF) == 0xD503305F:
+            return done("nop", "clrex")  # no-op on PC
         if (word & 0xFFFFF000) == 0xD5033000 or (word & 0xFFFFF09F) == 0xD503309F:
             return done("nop", "fence")  # DMB/DSB/ISB: no-op on PC
         return done("unsupported", "system", False)
@@ -460,33 +463,64 @@ def parse_insn(word: int, addr: int) -> Insn:
                     i.rm = m
                     i.wback = 3
             return done("vec_lane", "ld1" if L else "st1")
-        return done("unsupported", ".inst", False)
-
-    # ---- NEON: LD1/ST1 multiple structures (no offset / post-index) ------
-    if (word & 0xBF200000) == 0x0C000000 and ((word >> 13) & 1):
-        opc4 = (word >> 12) & 0xF
-        rpt = {0x2: 4, 0x6: 3, 0xA: 2, 0x7: 1}.get(opc4)
-        if rpt is not None:
+        if op3 in (6, 7) and ((word >> 12) & 1) == 0:
             L = (word >> 22) & 1
-            q = (word >> 30) & 1
-            size = (word >> 10) & 3
+            if L == 0:
+                return done("unsupported", ".inst", False)
             post = (word >> 23) & 1
+            q = (word >> 30) & 1
+            szf = (word >> 10) & 3
+            nstruct = (((op3 & 1) << 1) | rbit) + 1
             m = (word >> 16) & 31
             if not post and m != 0:
                 return done("unsupported", ".inst", False)
+            i.size = 8 << szf
+            i.option = q
+            i.nregs = nstruct
+            i.nstruct = nstruct
+            i.rd = word & 31
+            i.rn = (word >> 5) & 31
             if post:
                 if m == 31:
-                    i.imm = rpt * (8 << q)
+                    i.imm = nstruct * (1 << szf)
                     i.wback = 2
                 else:
                     i.rm = m
                     i.wback = 3
-            i.size = 8 << size
-            i.option = q
-            i.nregs = rpt
-            i.rd = word & 31
-            i.rn = (word >> 5) & 31
-            return done("vec_ldst_multi", ("ld1" if L else "st1") + f"_{rpt}")
+            return done("vec_ldst_rep", f"ld{nstruct}r")
+        return done("unsupported", ".inst", False)
+
+    # ---- NEON: LD1/ST1 multiple structures (no offset / post-index) ------
+    if (word & 0xBF200000) == 0x0C000000:
+        opc4 = (word >> 12) & 0xF
+        multi = {0x2: ("ld1", 4, 1), 0x6: ("ld1", 3, 1),
+                 0xA: ("ld1", 2, 1), 0x7: ("ld1", 1, 1),
+                 0x8: ("ld2", 2, 2), 0x4: ("ld3", 3, 3),
+                 0x0: ("ld4", 4, 4)}.get(opc4)
+        if multi is None:
+            return done("unsupported", ".inst", False)
+        base, rpt, nstruct = multi
+        L = (word >> 22) & 1
+        q = (word >> 30) & 1
+        size = (word >> 10) & 3
+        post = (word >> 23) & 1
+        m = (word >> 16) & 31
+        if not post and m != 0:
+            return done("unsupported", ".inst", False)
+        if post:
+            if m == 31:
+                i.imm = rpt * (8 << q)
+                i.wback = 2
+            else:
+                i.rm = m
+                i.wback = 3
+        i.size = 8 << size
+        i.option = q
+        i.nregs = rpt
+        i.nstruct = nstruct
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_ldst_multi", ("ld" if L else "st") + base[2:] + f"_{rpt}")
 
     # ---- NEON: vector add/sub (64-bit and 128-bit) -----------------------
     if (word & 0x3F20FC00) == 0x0E208400 or (word & 0x3F20FC00) == 0x2E208400:
@@ -692,6 +726,35 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rm = (word >> 16) & 31
         return done("vec_halve", halve)
 
+    # ---- NEON: add/subtract returning high narrow (three-different) --------
+    narrow_high = {0x0E204000: "addhn", 0x2E204000: "raddhn",
+                   0x0E206000: "subhn", 0x2E206000: "rsubhn"}.get(word & 0xBF20FC00)
+    if narrow_high:
+        size = (word >> 22) & 3
+        if size == 3:
+            return done("unsupported", ".inst", False)
+        q = (word >> 30) & 1
+        i.size = 8 << size
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_narrow_high", narrow_high)
+
+    # ---- NEON: saturating doubling multiply high (three-same) -------------
+    qdmul = {0x0E20B400: "sqdmulh", 0x2E20B400: "sqrdmulh"}.get(word & 0xBF20FC00)
+    if qdmul:
+        size = (word >> 22) & 3
+        if size not in (1, 2):
+            return done("unsupported", ".inst", False)
+        q = (word >> 30) & 1
+        i.size = 8 << size
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_qdmulh", qdmul)
+
     # ---- NEON: widening three-different arithmetic -------------------------
     widen = {
         0x0E200000: "saddl", 0x2E200000: "uaddl",
@@ -731,6 +794,15 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rm = (word >> 16) & 31
         return done("vec_addp" if perm == "addp" else "vec_perm", perm)
 
+    # ---- NEON: dot product (SDOT/UDOT) -----------------------------------
+    if (word & 0xBF20FC00) in (0x0E009400, 0x2E009400):
+        q = (word >> 30) & 1
+        i.option = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_dot", "udot" if (word & 0x20000000) else "sdot")
+
     # ---- NEON: EXT (extract vector from pair) -----------------------------
     if (word & 0xBFE08400) == 0x2E000000:
         q = (word >> 30) & 1
@@ -743,6 +815,16 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rn = (word >> 5) & 31
         i.rm = (word >> 16) & 31
         return done("vec_ext", "ext")
+
+    # ---- NEON: table lookup (TBL/TBX) ------------------------------------
+    if (word & 0xBFE08C00) in (0x0E000000, 0x0E001000):
+        q = (word >> 30) & 1
+        i.option = q
+        i.nregs = ((word >> 13) & 3) + 1
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        i.rm = (word >> 16) & 31
+        return done("vec_tbl", "tbx" if (word & 0x1000) else "tbl")
 
     # ---- NEON: across-vector reductions (ADDV/SMAXV/UMINV/SADDLV...) -----
     if (word & 0x9F3E0C00) == 0x0E300800:
@@ -902,6 +984,20 @@ def parse_insn(word: int, addr: int) -> Insn:
         i.rd = word & 31
         i.rn = (word >> 5) & 31
         return done("vec_copy", "umov")
+    if (word & 0xBFE0FC00) == 0x0E002C00:  # SMOV
+        imm5 = (word >> 16) & 31
+        if (imm5 & 15) == 0:
+            return done("unsupported", ".inst", False)
+        size = (imm5 & -imm5).bit_length() - 1
+        q = (word >> 30) & 1
+        if size == 3 or (q == 0 and size > 1):
+            return done("unsupported", ".inst", False)
+        i.size = 8 << size
+        i.imm = imm5 >> (size + 1)
+        i.sf = q
+        i.rd = word & 31
+        i.rn = (word >> 5) & 31
+        return done("vec_copy", "smov")
 
     # ---- NEON: shift right narrow (SHRN/RSHRN, immediate) -----------------
     if (word & 0xBF80FC00) in (0x0F008400, 0x0F008C00):
@@ -1364,6 +1460,18 @@ def parse_insn(word: int, addr: int) -> Insn:
         opcode = (word >> 10) & 0x3F
         i.rn = (word >> 5) & 31
         i.rm = (word >> 16) & 31
+        crc = {
+            0x1AC04000: ("crc32b", 1, 0), 0x1AC04400: ("crc32h", 2, 0),
+            0x1AC04800: ("crc32w", 4, 0), 0x9AC04C00: ("crc32x", 8, 0),
+            0x1AC05000: ("crc32cb", 1, 1), 0x1AC05400: ("crc32ch", 2, 1),
+            0x1AC05800: ("crc32cw", 4, 1), 0x9AC05C00: ("crc32cx", 8, 1),
+        }.get(word & 0xFFE0FC00)
+        if crc:
+            crc_name, nbytes, castagnoli = crc
+            i.rd = word & 31
+            i.imm = nbytes
+            i.option = castagnoli
+            return done("crc32", crc_name)
         table = {2: "udiv", 3: "sdiv", 8: "lslv", 9: "lsrv", 10: "asrv", 11: "rorv"}
         if opcode in table:
             return done(table[opcode], table[opcode])

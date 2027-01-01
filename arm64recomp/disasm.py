@@ -32,7 +32,7 @@ def disasm(ins: Insn) -> str:
             return f".inst 0x{ins.word:08x}"
         return "nop"
     if k == "nop":
-        return "prfm" if ins.name == "prfm" else "nop"
+        return ins.name if ins.name in ("prfm", "clrex") else "nop"
     rd = gpr(ins.rd, ins.sf, ins.sp_rd)
     rn = gpr(ins.rn, ins.sf, ins.sp_rn)
     rm = gpr(ins.rm, ins.sf)
@@ -75,6 +75,10 @@ def disasm(ins: Insn) -> str:
 
     if k == "svc":
         return f"svc #0x{ins.imm:x}"
+
+    if k == "crc32":
+        rm_txt = f"x{ins.rm}" if ins.imm == 8 else f"w{ins.rm}"
+        return f"{ins.name} w{ins.rd}, w{ins.rn}, {rm_txt}"
 
     if k in ("br", "blr"):
         return f"{k} {gpr(ins.rn, 1)}"
@@ -159,6 +163,8 @@ def disasm(ins: Insn) -> str:
             return f"dup v{ins.rd}.{_vec_type(ins.size, ins.option)}, v{ins.rn}.{lt}[{ins.imm}]"
         if ins.name == "ins":
             return f"ins v{ins.rd}.{lt}[{ins.imm}], {gpr(ins.rn, 1 if ins.size == 64 else 0)}"
+        if ins.name == "smov":
+            return f"smov {gpr(ins.rd, ins.sf)}, v{ins.rn}.{lt}[{ins.imm}]"
         return f"umov {gpr(ins.rd, ins.sf)}, v{ins.rn}.{lt}[{ins.imm}]"
     if k in ("vec_shift_imm", "vec_shift_round"):
         t = _vec_type(ins.size, ins.option)
@@ -176,6 +182,14 @@ def disasm(ins: Insn) -> str:
     if k == "vec_ext":
         t = "16b" if ins.option else "8b"
         return f"ext v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}, #{ins.imm}"
+    if k == "vec_dot":
+        vt = "4s" if ins.option else "2s"
+        bt = "16b" if ins.option else "8b"
+        return f"{ins.name} v{ins.rd}.{vt}, v{ins.rn}.{bt}, v{ins.rm}.{bt}"
+    if k == "vec_tbl":
+        t = "16b" if ins.option else "8b"
+        regs = ", ".join(f"v{(ins.rn + i) & 31}.16b" for i in range(ins.nregs))
+        return f"{ins.name} v{ins.rd}.{t}, {{ {regs} }}, v{ins.rm}.{t}"
     if k == "vec_lane":
         lt = _lane_type(ins.size)
         base = _mem_base(ins.rn)
@@ -222,7 +236,13 @@ def disasm(ins: Insn) -> str:
         if ins.name in ("saddw", "uaddw", "ssubw", "usubw"):
             return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{dc}{wl}, v{ins.rm}.{nc}{nl}"
         return f"{nm} v{ins.rd}.{dc}{wl}, v{ins.rn}.{nc}{nl}, v{ins.rm}.{nc}{nl}"
-    if k in ("vec_sat_bin", "vec_abd", "vec_fp_pair", "vec_halve"):
+    if k == "vec_narrow_high":
+        dt = _vec_type(ins.size, ins.option)
+        wl = _lane_type(ins.size * 2)
+        sc = 64 // ins.size
+        nm = ins.name + ("2" if ins.option else "")
+        return f"{nm} v{ins.rd}.{dt}, v{ins.rn}.{sc}{wl}, v{ins.rm}.{sc}{wl}"
+    if k in ("vec_sat_bin", "vec_abd", "vec_fp_pair", "vec_halve", "vec_qdmulh"):
         t = _vec_type(ins.size, ins.option)
         return f"{ins.name} v{ins.rd}.{t}, v{ins.rn}.{t}, v{ins.rm}.{t}"
     if k == "vec_pair_long":
@@ -240,15 +260,16 @@ def disasm(ins: Insn) -> str:
         if ins.option:
             return f"fcvtl2 v{ins.rd}.2d, v{ins.rn}.4s"
         return f"fcvtl v{ins.rd}.2d, v{ins.rn}.2s"
-    if k == "vec_ldst_multi":
+    if k in ("vec_ldst_multi", "vec_ldst_rep"):
         t = _vec_type(ins.size, ins.option)
         regs = ", ".join(f"v{(ins.rd + i) % 32}.{t}" for i in range(ins.nregs))
         base = _mem_base(ins.rn)
+        nm = ins.name.split("_")[0]
         if ins.wback == 2:
-            return f"{ins.name.split('_')[0]} {{{regs}}}, [{base}], {_imm(ins.imm)}"
+            return f"{nm} {{{regs}}}, [{base}], {_imm(ins.imm)}"
         if ins.wback == 3:
-            return f"{ins.name.split('_')[0]} {{{regs}}}, [{base}], {gpr(ins.rm, 1)}"
-        return f"{ins.name.split('_')[0]} {{{regs}}}, [{base}]"
+            return f"{nm} {{{regs}}}, [{base}], {gpr(ins.rm, 1)}"
+        return f"{nm} {{{regs}}}, [{base}]"
     if k == "cas":
         return f"{ins.name} {gpr(ins.rm, ins.sf)}, {gpr(ins.rd, ins.sf)}, [{_mem_base(ins.rn)}]"
     if k == "atomic_rmw":

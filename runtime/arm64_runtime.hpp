@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace a64 {
 
@@ -239,6 +240,9 @@ inline void vec_ins_gpr(Context* c, unsigned rd, uint64_t val, unsigned bits, un
 }
 inline uint64_t vec_get_lane(Context* c, unsigned rn, unsigned bits, unsigned index) {
     return vec_lane(c->v[rn], c->vhi[rn], bits, index);
+}
+inline uint64_t vec_get_lane_signed(Context* c, unsigned rn, unsigned bits, unsigned index) {
+    return (uint64_t)vec_sext(vec_lane(c->v[rn], c->vhi[rn], bits, index), bits);
 }
 inline void vec_logic(Context* c, unsigned rd, unsigned rn, unsigned rm, bool q, int op) {
     auto one = [&](uint64_t a, uint64_t b, uint64_t d) -> uint64_t {
@@ -1160,33 +1164,67 @@ inline void vec_fp_misc(Context* c, unsigned rd, unsigned rn, unsigned bits,
     c->vhi[rd] = hi;
 }
 inline void vec_ldst_multi(Context* c, unsigned rt, uint64_t addr, unsigned bits,
-                           bool q, unsigned nregs, bool is_load) {
+                           bool q, unsigned nregs, bool is_load, unsigned nstruct = 1) {
     unsigned esize = bits / 8;
     unsigned per = (8u << (q ? 1 : 0)) / esize;
     uint64_t emask = vec_elem_mask(bits);
-    uint64_t offs = 0;
-    for (unsigned r = 0; r < nregs; ++r) {
-        unsigned reg = (rt + r) & 31;
-        if (is_load) {
-            uint64_t lo = 0, hi = 0;
-            for (unsigned e = 0; e < per; ++e) {
-                uint64_t val = c->read(addr + offs, esize);
-                unsigned bitpos = e * bits;
-                if (bitpos < 64) lo |= (val & emask) << bitpos;
-                else hi |= (val & emask) << (bitpos - 64);
-                offs += esize;
+    if (nstruct <= 1) {
+        uint64_t offs = 0;
+        for (unsigned r = 0; r < nregs; ++r) {
+            unsigned reg = (rt + r) & 31;
+            if (is_load) {
+                uint64_t lo = 0, hi = 0;
+                for (unsigned e = 0; e < per; ++e) {
+                    uint64_t val = c->read(addr + offs, esize);
+                    unsigned bitpos = e * bits;
+                    if (bitpos < 64) lo |= (val & emask) << bitpos;
+                    else hi |= (val & emask) << (bitpos - 64);
+                    offs += esize;
+                }
+                c->v[reg] = lo;
+                c->vhi[reg] = q ? hi : 0;
+            } else {
+                for (unsigned e = 0; e < per; ++e) {
+                    unsigned bitpos = e * bits;
+                    uint64_t val = (bitpos < 64) ? ((c->v[reg] >> bitpos) & emask)
+                                                 : ((c->vhi[reg] >> (bitpos - 64)) & emask);
+                    c->write(addr + offs, val, esize);
+                    offs += esize;
+                }
             }
-            c->v[reg] = lo;
-            c->vhi[reg] = q ? hi : 0;
-        } else {
-            for (unsigned e = 0; e < per; ++e) {
-                unsigned bitpos = e * bits;
+        }
+        return;
+    }
+    if (is_load) {
+        for (unsigned r = 0; r < nregs; ++r) {
+            unsigned reg = (rt + r) & 31;
+            c->v[reg] = 0;
+            c->vhi[reg] = 0;
+        }
+    }
+    for (unsigned e = 0; e < per; ++e) {
+        for (unsigned r = 0; r < nregs; ++r) {
+            unsigned reg = (rt + r) & 31;
+            uint64_t offs = ((uint64_t)e * nregs + r) * esize;
+            unsigned bitpos = e * bits;
+            if (is_load) {
+                uint64_t val = c->read(addr + offs, esize) & emask;
+                if (bitpos < 64) c->v[reg] |= val << bitpos;
+                else c->vhi[reg] |= val << (bitpos - 64);
+            } else {
                 uint64_t val = (bitpos < 64) ? ((c->v[reg] >> bitpos) & emask)
                                              : ((c->vhi[reg] >> (bitpos - 64)) & emask);
                 c->write(addr + offs, val, esize);
-                offs += esize;
             }
         }
+    }
+}
+inline void vec_ldst_rep(Context* c, unsigned rt, uint64_t addr, unsigned bits,
+                         bool q, unsigned nregs) {
+    unsigned esize = bits / 8;
+    for (unsigned r = 0; r < nregs; ++r) {
+        uint64_t val = c->read(addr + (uint64_t)r * esize, esize);
+        vec_dup(c, (rt + r) & 31, val, bits, q);
     }
 }
 
@@ -1324,6 +1362,42 @@ inline void vec_addp(Context* c, unsigned rd, unsigned rn, unsigned rm,
     c->v[rd] = lo;
     c->vhi[rd] = q ? hi : 0;
 }
+inline void vec_dot(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                    bool q, bool is_signed) {
+    unsigned nout = q ? 4u : 2u;
+    auto byte_at = [&](uint64_t lo, uint64_t hi, unsigned pos) -> uint8_t {
+        if (pos < 8) return (uint8_t)((lo >> (8 * pos)) & 0xFF);
+        return (uint8_t)((hi >> (8 * (pos - 8))) & 0xFF);
+    };
+    uint64_t vn_lo = c->v[rn], vn_hi = c->vhi[rn];
+    uint64_t vm_lo = c->v[rm], vm_hi = c->vhi[rm];
+    uint64_t vd_lo = c->v[rd], vd_hi = c->vhi[rd];
+    for (unsigned i = 0; i < nout; ++i) {
+        uint32_t cur = (i < 2) ? (uint32_t)((vd_lo >> (32 * i)) & 0xFFFFFFFFu)
+                                : (uint32_t)((vd_hi >> (32 * (i - 2))) & 0xFFFFFFFFu);
+        int32_t acc = (int32_t)cur;
+        int32_t sum = 0;
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned pos = i * 4 + k;
+            int32_t a = is_signed ? (int32_t)(int8_t)byte_at(vn_lo, vn_hi, pos)
+                                    : (int32_t)byte_at(vn_lo, vn_hi, pos);
+            int32_t b = is_signed ? (int32_t)(int8_t)byte_at(vm_lo, vm_hi, pos)
+                                    : (int32_t)byte_at(vm_lo, vm_hi, pos);
+            sum += a * b;
+        }
+        acc += sum;
+        uint64_t uacc = (uint64_t)(uint32_t)acc;
+        if (i < 2) {
+            vd_lo &= ~(0xFFFFFFFFULL << (32 * i));
+            vd_lo |= uacc << (32 * i);
+        } else {
+            vd_hi &= ~(0xFFFFFFFFULL << (32 * (i - 2)));
+            vd_hi |= uacc << (32 * (i - 2));
+        }
+    }
+    c->v[rd] = vd_lo;
+    c->vhi[rd] = q ? vd_hi : 0;
+}
 inline void vec_ext(Context* c, unsigned rd, unsigned rn, unsigned rm,
                     bool q, unsigned imm4) {
     unsigned nbytes = q ? 16 : 8;
@@ -1337,6 +1411,35 @@ inline void vec_ext(Context* c, unsigned rd, unsigned rn, unsigned rm,
     }
     c->v[rd] = lo;
     c->vhi[rd] = q ? hi : 0;
+}
+inline void vec_tbl(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                    bool q, unsigned nregs, bool is_tbx) {
+    unsigned nbytes = q ? 16 : 8;
+    std::vector<uint8_t> table;
+    table.reserve(nregs * 16);
+    for (unsigned r = 0; r < nregs; ++r) {
+        unsigned reg = (rn + r) & 31;
+        uint64_t lo = c->v[reg], hi = c->vhi[reg];
+        for (unsigned b = 0; b < 8; ++b) table.push_back((uint8_t)((lo >> (8 * b)) & 0xFF));
+        for (unsigned b = 0; b < 8; ++b) table.push_back((uint8_t)((hi >> (8 * b)) & 0xFF));
+    }
+    uint64_t in_lo = c->v[rm], in_hi = c->vhi[rm];
+    uint64_t old_lo = c->v[rd], old_hi = c->vhi[rd];
+    uint64_t out_lo = 0, out_hi = 0;
+    unsigned table_size = (unsigned)table.size();
+    for (unsigned i = 0; i < nbytes; ++i) {
+        uint8_t idx = (i < 8) ? (uint8_t)((in_lo >> (8 * i)) & 0xFF)
+                               : (uint8_t)((in_hi >> (8 * (i - 8))) & 0xFF);
+        uint8_t val = 0;
+        bool in_range = idx < table_size;
+        if (in_range) val = table[idx];
+        else if (is_tbx) val = (i < 8) ? (uint8_t)((old_lo >> (8 * i)) & 0xFF)
+                                        : (uint8_t)((old_hi >> (8 * (i - 8))) & 0xFF);
+        if (i < 8) out_lo |= (uint64_t)val << (8 * i);
+        else out_hi |= (uint64_t)val << (8 * (i - 8));
+    }
+    c->v[rd] = out_lo;
+    c->vhi[rd] = q ? out_hi : 0;
 }
 inline void vec_lane_ldst(Context* c, unsigned rt, uint64_t addr, unsigned bits,
                           unsigned index, bool q, bool is_load) {
@@ -1865,6 +1968,65 @@ inline void vec_shift_round(Context* c, unsigned rd, unsigned rn, unsigned bits,
     uint64_t hi = q ? one(c->vhi[rn]) : 0;
     c->v[rd] = lo;
     c->vhi[rd] = hi;
+}
+inline void vec_narrow_high(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                            unsigned narrow_bits, bool q, int op) {
+    unsigned wide_bits = narrow_bits * 2;
+    unsigned elements = 64 / narrow_bits;
+    uint64_t nmask = vec_elem_mask(narrow_bits);
+    uint64_t wmask = vec_elem_mask(wide_bits);
+    bool is_sub = (op == 2 || op == 3);
+    bool round = (op == 1 || op == 3);
+    uint64_t packed = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        uint64_t a = vec_pair_lane(c->v[rn], c->vhi[rn], wide_bits, e) & wmask;
+        uint64_t b = vec_pair_lane(c->v[rm], c->vhi[rm], wide_bits, e) & wmask;
+        uint64_t v = is_sub ? (a - b) : (a + b);
+        if (round) v += 1ULL << (narrow_bits - 1);
+        uint64_t r = (v >> narrow_bits) & nmask;
+        packed |= r << (e * narrow_bits);
+    }
+    if (q) {
+        c->vhi[rd] = packed;
+    } else {
+        c->v[rd] = packed;
+        c->vhi[rd] = 0;
+    }
+}
+inline void vec_qdmulh(Context* c, unsigned rd, unsigned rn, unsigned rm,
+                       unsigned bits, bool q, bool round) {
+    unsigned elements = (64u << (q ? 1 : 0)) / bits;
+    uint64_t mask = vec_elem_mask(bits);
+    int64_t minv = -((int64_t)1 << (bits - 1));
+    int64_t maxv = ((int64_t)1 << (bits - 1)) - 1;
+    uint64_t lo = 0, hi = 0;
+    for (unsigned e = 0; e < elements; ++e) {
+        int64_t a = vec_sext(vec_pair_lane(c->v[rn], c->vhi[rn], bits, e), bits);
+        int64_t b = vec_sext(vec_pair_lane(c->v[rm], c->vhi[rm], bits, e), bits);
+        int64_t r;
+        if (bits == 32 && a == -2147483648LL && b == -2147483648LL) {
+            r = maxv;
+        } else {
+            int64_t p = 2 * a * b + (round ? (1LL << (bits - 1)) : 0);
+            r = p >> bits;
+            if (r < minv) r = minv;
+            if (r > maxv) r = maxv;
+        }
+        uint64_t ur = (uint64_t)r & mask;
+        unsigned shift = e * bits;
+        if (shift < 64) lo |= ur << shift; else hi |= ur << (shift - 64);
+    }
+    c->v[rd] = lo;
+    c->vhi[rd] = q ? hi : 0;
+}
+inline uint32_t crc32_op(uint32_t crc, uint64_t val, unsigned bytes, bool castagnoli) {
+    uint32_t poly = castagnoli ? 0x82F63B78u : 0xEDB88320u;
+    for (unsigned i = 0; i < bytes; ++i) {
+        crc ^= (uint32_t)((val >> (8 * i)) & 0xFF);
+        for (unsigned b = 0; b < 8; ++b)
+            crc = (crc >> 1) ^ ((crc & 1u) ? poly : 0u);
+    }
+    return crc;
 }
 
 inline uint64_t mask_sf(int sf) { return sf ? ~0ULL : 0xFFFFFFFFULL; }

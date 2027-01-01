@@ -243,8 +243,9 @@ branches. Direct calls to known functions call them without the dispatch
 search. `call_function` uses binary search over sorted tables.
 
 Not supported yet: several NEON/SIMD instructions (rounding halving and
-pairwise long arithmetic, half-precision 16-bit floating point, dot product,
-cryptography), pointer authentication, and some system instructions.
+pairwise long arithmetic, half-precision 16-bit floating point, dot product by
+element, table lookup by element, complex arithmetic, cryptography), pointer
+authentication, and some system instructions.
 They are decoded as unsupported, reported on stderr and skipped at runtime.
 
 ## Scope and roadmap
