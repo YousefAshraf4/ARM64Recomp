@@ -520,6 +520,14 @@ inline uint64_t atomic_op(Context* c, uint64_t addr, uint64_t value,
 // import is unknown, so the caller can log it or use import_hook.
 inline bool default_import(Context& c, const char* name) {
     if (!name || !*name) return false;
+    switch (name[0]) {
+        case 'a': case 'b': case 'c': case 'd': case 'e': case 'f':
+        case 'g': case 'i': case 'm': case 'p': case 'r': case 's':
+        case 't': case '_':
+            break;
+        default:
+            return false;
+    }
     auto eq = [&](const char* s) { return std::strcmp(name, s) == 0; };
     auto read_str = [&](uint64_t addr, size_t maxlen) {
         std::string s;
